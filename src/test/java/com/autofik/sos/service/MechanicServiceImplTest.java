@@ -195,6 +195,20 @@ class MechanicServiceImplTest {
   }
 
   @Test
+  void findAvailable_problemTypeAndTags_areNormalizedTheSameWay() {
+    Mechanic m = buildMechanicWithSkill(" flat tire ");
+    MechanicSummaryResponse r =
+        new MechanicSummaryResponse(
+            m.getMechanicId(), "Bob", null, 10, BigDecimal.ZERO, true, null, null, null);
+    when(mechanicRepository.findByH3Cells(anyList())).thenReturn(List.of(m));
+    when(mechanicRepository.filterByRadius(anyList(), eq(LAT), eq(LNG))).thenReturn(ids(m));
+    when(mechanicRepository.findByIdsWithSkills(anyList())).thenReturn(List.of(m));
+    when(mechanicMapper.toSummaryList(List.of(m))).thenReturn(List.of(r));
+
+    assertThat(mechanicService.findAvailable(LAT, LNG, "  FLAT TIRE ", 15)).containsExactly(r);
+  }
+
+  @Test
   void findAvailable_withProblemType_noSkillMatch_returnsEmpty() {
     Mechanic engineMechanic = buildMechanicWithSkill("Engine");
     when(mechanicRepository.findByH3Cells(anyList())).thenReturn(List.of(engineMechanic));

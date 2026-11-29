@@ -110,10 +110,11 @@ public interface MechanicRepository extends JpaRepository<Mechanic, UUID> {
       @Param("broadcastRadiusM") double broadcastRadiusM);
 
   /**
-   * H3 Grid Filter + Mechanic Skill Match combined. Uses unnest() to search inside the skill_tags
-   * TEXT[] array. Also drops a mechanic who is already on a live job (an ACCEPTED bid on a ticket
-   * that has not finished) and one whose last location ping is older than {@code seenSince}. A
-   * mechanic with no recorded ping time is kept.
+   * H3 Grid Filter + Mechanic Skill Match combined. A mechanic matches when their skill_tags TEXT[]
+   * has a tag (compared upper-case) in {@code tags}, which are upper-case. Also drops a mechanic
+   * who is already on a live job (an ACCEPTED bid on a ticket that has not finished) and one whose
+   * last location ping is older than {@code seenSince}. A mechanic with no recorded ping time is
+   * kept. With {@code matchAll} any mechanic with a skill row matches and {@code tags} is ignored.
    */
   @Query(
       value =
@@ -130,15 +131,16 @@ public interface MechanicRepository extends JpaRepository<Mechanic, UUID> {
                     AND b.status = 'ACCEPTED'
                     AND s.status IN ('ACCEPTED', 'ON_THE_WAY', 'ARRIVED', 'IN_PROGRESS')
               )
-              AND EXISTS (
+              AND (:matchAll OR EXISTS (
                   SELECT 1 FROM unnest(ms.skill_tags) tag
-                  WHERE UPPER(tag) = :problemType
-              )
+                  WHERE UPPER(tag) = ANY(CAST(:tags AS text[]))
+              ))
             """,
       nativeQuery = true)
-  List<UUID> findByH3CellsAndSkillTag(
+  List<UUID> findByH3CellsAndSkillTags(
       @Param("cellIds") List<String> cellIds,
-      @Param("problemType") String problemType,
+      @Param("tags") String[] tags,
+      @Param("matchAll") boolean matchAll,
       @Param("seenSince") java.time.LocalDateTime seenSince);
 
   /**
@@ -189,7 +191,7 @@ public interface MechanicRepository extends JpaRepository<Mechanic, UUID> {
       @Param("now") LocalDateTime now);
 
   /**
-   * Is this one mechanic offered this ticket? The predicates of findByH3CellsAndSkillTag (cell,
+   * Is this one mechanic offered this ticket? The predicates of findByH3CellsAndSkillTags (cell,
    * availability, freshness, not on a live job, skill) and of the radius filters (the smaller of
    * the mechanic's own radius and {@code radiusM}), asked about one id, so the cost no longer grows
    * with the mechanics around the ticket. Callers with no broadcast radius pass a huge {@code
@@ -212,9 +214,10 @@ public interface MechanicRepository extends JpaRepository<Mechanic, UUID> {
                       AND b.status = 'ACCEPTED'
                       AND s.status IN ('ACCEPTED', 'ON_THE_WAY', 'ARRIVED', 'IN_PROGRESS')
                 )
-                AND EXISTS (
-                    SELECT 1 FROM unnest(ms.skill_tags) tag WHERE UPPER(tag) = :problemType
-                )
+                AND (:matchAll OR EXISTS (
+                    SELECT 1 FROM unnest(ms.skill_tags) tag
+                    WHERE UPPER(tag) = ANY(CAST(:tags AS text[]))
+                ))
                 AND ST_DWithin(
                       m.current_location,
                       ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)::geography,
@@ -226,7 +229,8 @@ public interface MechanicRepository extends JpaRepository<Mechanic, UUID> {
   boolean isEligible(
       @Param("mechanicId") UUID mechanicId,
       @Param("cellIds") List<String> cellIds,
-      @Param("problemType") String problemType,
+      @Param("tags") String[] tags,
+      @Param("matchAll") boolean matchAll,
       @Param("seenSince") LocalDateTime seenSince,
       @Param("lat") double lat,
       @Param("lng") double lng,

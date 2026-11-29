@@ -411,7 +411,12 @@ public class SosServiceImpl implements SosService {
             "No mechanic responded yet — searching a wider area (" + newRadiusKm + " km)."));
 
     fanOutToNearbyMechanics(
-        sosId, s.getLocation().getY(), s.getLocation().getX(), s.getProblemType(), newRadiusKm);
+        sosId,
+        s.getLocation().getY(),
+        s.getLocation().getX(),
+        s.getProblemType(),
+        SkillFilter.of(s),
+        newRadiusKm);
   }
 
   private void announceExpiry(SosRequest s, UUID userId, List<RejectedBid> closedBids) {
@@ -511,17 +516,17 @@ public class SosServiceImpl implements SosService {
     // The cooldown only guards a double-tap of a request that went through. If Medusa is down, or
     // the user, vehicle or service group is not found, no ticket exists, so the key is released:
     // otherwise one failed attempt locks an emergency caller out of retrying for the whole window.
-    String problemTypeKey;
+    MedusaService.ServiceGroup group;
     SosRequest sos;
     try {
       // External calls, outside any transaction. Billing first: a customer whose plan does not
       // allow SOS gets the specific 403 before anything else is asked.
       billingGate.requireCustomer(request.userId());
-      problemTypeKey = medusaService.resolveServiceGroupKey(request.serviceGroupId());
+      group = medusaService.resolveServiceGroup(request.serviceGroupId());
 
       // The only transactional part: look up the projections, pick the radius, insert the ticket.
-      String key = problemTypeKey;
-      sos = transactionTemplate.execute(status -> persistSos(request, key));
+      MedusaService.ServiceGroup resolved = group;
+      sos = transactionTemplate.execute(status -> persistSos(request, resolved));
     } catch (RuntimeException e) {
       releaseCreateCooldown(request.userId());
       throw e;
@@ -574,7 +579,8 @@ public class SosServiceImpl implements SosService {
           sos.getSosId(),
           request.latitude(),
           request.longitude(),
-          problemTypeKey,
+          sos.getProblemType(),
+          SkillFilter.of(sos),
           startingRadiusKm);
     } catch (RuntimeException e) {
       log.error("SOS {} was created but notifying/broadcasting failed", sos.getSosId(), e);
@@ -593,7 +599,7 @@ public class SosServiceImpl implements SosService {
     }
   }
 
-  private SosRequest persistSos(CreateSosRequest request, String problemTypeKey) {
+  private SosRequest persistSos(CreateSosRequest request, MedusaService.ServiceGroup group) {
     // RACE GUARD: create's first check is unlocked, so a second create (possible when Redis, which
     // backs the cooldown, is down) can commit a live ticket after it. The customer's row lock is
     // what a second create takes too; the check repeated under it sees what the other committed. A
@@ -610,12 +616,16 @@ public class SosServiceImpl implements SosService {
     // Escalate the starting radius up front if nobody's even nearby at the requested one —
     // otherwise the ticket would broadcast into an empty area and sit for the full 60s window
     // before the zero-bid expiry path (autoExpandAndRebroadcast) ever notices.
+    SkillFilter skills =
+        new SkillFilter(group.skillTags().toArray(String[]::new), group.matchAllSkills());
     int startingRadiusKm =
         resolveStartingRadiusKm(
-            request.latitude(), request.longitude(), problemTypeKey, request.broadcastRadiusKm());
+            request.latitude(), request.longitude(), skills, request.broadcastRadiusKm());
     SosRequest sos =
         SosRequest.builder()
-            .problemType(problemTypeKey)
+            .problemType(group.key())
+            .requiredSkillTags(skills.tags())
+            .matchAllSkills(skills.matchAll())
             .description(request.description())
             .location(
                 Geo.WGS84.createPoint(new Coordinate(request.longitude(), request.latitude())))
@@ -726,7 +736,7 @@ public class SosServiceImpl implements SosService {
     Point location = sos.getLocation();
     int radiusKm =
         sos.getBroadcastRadiusKm() != null ? sos.getBroadcastRadiusKm() : defaultBroadcastKm;
-    return findMatchedMechanics(location.getY(), location.getX(), sos.getProblemType(), radiusKm)
+    return findMatchedMechanics(location.getY(), location.getX(), SkillFilter.of(sos), radiusKm)
         .stream()
         .map(mechanicMapper::toSummary)
         .toList();
@@ -736,11 +746,12 @@ public class SosServiceImpl implements SosService {
   // fanOutToNearbyMechanics but without their notification side effects — safe to call from a
   // GET.
   private List<Mechanic> findMatchedMechanics(
-      double lat, double lng, String problemType, int radiusKm) {
+      double lat, double lng, SkillFilter skills, int radiusKm) {
     String sosCell = H3.geoToH3Address(lat, lng, h3Resolution);
     List<String> searchCells = H3.kRing(sosCell, Geo.ringRadiusFor(radiusKm, h3CenterToCenterKm));
     List<UUID> coarse =
-        mechanicRepository.findByH3CellsAndSkillTag(searchCells, problemType, locationFreshSince());
+        mechanicRepository.findByH3CellsAndSkillTags(
+            searchCells, skills.tags(), skills.matchAll(), locationFreshSince());
     if (coarse.isEmpty()) {
       return List.of();
     }
@@ -792,7 +803,9 @@ public class SosServiceImpl implements SosService {
   @Override
   public boolean isEligibleMechanic(SosRequest sos, UUID callerId) {
     Point location = sos.getLocation();
-    if (location == null || sos.getProblemType() == null) {
+    if (location == null
+        || (!sos.isMatchAllSkills()
+            && (sos.getRequiredSkillTags() == null || sos.getRequiredSkillTags().length == 0))) {
       return false;
     }
 
@@ -813,7 +826,14 @@ public class SosServiceImpl implements SosService {
             ? sos.getBroadcastRadiusKm() * 1000.0
             : NO_BROADCAST_CAP_M;
     return mechanicRepository.isEligible(
-        callerId, searchCells, sos.getProblemType(), locationFreshSince(), lat, lng, radiusM);
+        callerId,
+        searchCells,
+        sos.getRequiredSkillTags(),
+        sos.isMatchAllSkills(),
+        locationFreshSince(),
+        lat,
+        lng,
+        radiusM);
   }
 
   @Override
@@ -1673,6 +1693,13 @@ public class SosServiceImpl implements SosService {
     }
   }
 
+  // Which mechanics a ticket is open to: any holding one of the tags, or any skilled mechanic.
+  private record SkillFilter(String[] tags, boolean matchAll) {
+    static SkillFilter of(SosRequest sos) {
+      return new SkillFilter(sos.getRequiredSkillTags(), sos.isMatchAllSkills());
+    }
+  }
+
   // Two-stage geo-search to notify relevant mechanics when a new SOS is created.
   // Stage 1 (H3 index): fast B-tree scan to get candidates in nearby hex cells.
   // Stage 2 (PostGIS): exact ST_DWithin check against each mechanic's service_radius_m.
@@ -1682,25 +1709,21 @@ public class SosServiceImpl implements SosService {
   // distinct from the later expiry-based auto-expand (autoExpandAndRebroadcast) which handles
   // "mechanics exist but nobody bid in time." Does not consume a rebroadcastCount attempt.
   private int resolveStartingRadiusKm(
-      double lat, double lng, String problemType, Integer requestedRadiusKm) {
+      double lat, double lng, SkillFilter skills, Integer requestedRadiusKm) {
     int radiusKm = requestedRadiusKm != null ? requestedRadiusKm : defaultBroadcastKm;
-    while (hasNoCandidates(lat, lng, problemType, radiusKm) && radiusKm < autoExpandMaxKm) {
+    while (hasNoCandidates(lat, lng, skills, radiusKm) && radiusKm < autoExpandMaxKm) {
       radiusKm = Math.min(radiusKm + autoExpandStepKm, autoExpandMaxKm);
     }
     return radiusKm;
   }
 
-  private boolean hasNoCandidates(double lat, double lng, String problemType, int radiusKm) {
+  private boolean hasNoCandidates(double lat, double lng, SkillFilter skills, int radiusKm) {
     String sosCell = H3.geoToH3Address(lat, lng, h3Resolution);
     List<String> searchCells = H3.kRing(sosCell, Geo.ringRadiusFor(radiusKm, h3CenterToCenterKm));
     return mechanicRepository
-        .findByH3CellsAndSkillTag(searchCells, problemType, locationFreshSince())
+        .findByH3CellsAndSkillTags(
+            searchCells, skills.tags(), skills.matchAll(), locationFreshSince())
         .isEmpty();
-  }
-
-  private void fanOutToNearbyMechanics(
-      UUID sosId, double lat, double lng, String problemType, Integer broadcastRadiusKm) {
-    fanOutToNearbyMechanics(sosId, lat, lng, problemType, broadcastRadiusKm, Set.of());
   }
 
   private void fanOutToNearbyMechanics(
@@ -1708,6 +1731,17 @@ public class SosServiceImpl implements SosService {
       double lat,
       double lng,
       String problemType,
+      SkillFilter skills,
+      Integer broadcastRadiusKm) {
+    fanOutToNearbyMechanics(sosId, lat, lng, problemType, skills, broadcastRadiusKm, Set.of());
+  }
+
+  private void fanOutToNearbyMechanics(
+      UUID sosId,
+      double lat,
+      double lng,
+      String problemType,
+      SkillFilter skills,
       Integer broadcastRadiusKm,
       Set<UUID> excludeMechanicIds) {
     int effectiveRadiusKm = broadcastRadiusKm != null ? broadcastRadiusKm : defaultBroadcastKm;
@@ -1716,7 +1750,8 @@ public class SosServiceImpl implements SosService {
         H3.kRing(sosCell, Geo.ringRadiusFor(effectiveRadiusKm, h3CenterToCenterKm));
 
     List<UUID> coarse =
-        mechanicRepository.findByH3CellsAndSkillTag(searchCells, problemType, locationFreshSince());
+        mechanicRepository.findByH3CellsAndSkillTags(
+            searchCells, skills.tags(), skills.matchAll(), locationFreshSince());
     if (coarse.isEmpty()) return;
 
     List<UUID> inRange =
@@ -2061,6 +2096,7 @@ public class SosServiceImpl implements SosService {
           sos.getLocation().getY(),
           sos.getLocation().getX(),
           sos.getProblemType(),
+          SkillFilter.of(sos),
           sos.getBroadcastRadiusKm(),
           Set.of(mechanicId));
     } catch (RuntimeException e) {

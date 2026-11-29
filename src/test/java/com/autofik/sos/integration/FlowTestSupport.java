@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.Mockito.when;
 
 import com.autofik.sos.domain.entity.Mechanic;
+import com.autofik.sos.service.MedusaService;
 import java.lang.reflect.Type;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -58,7 +59,8 @@ abstract class FlowTestSupport extends IntegrationTestBase {
 
   @BeforeEach
   void externalServicesAnswer() {
-    when(medusaService.resolveServiceGroupKey(any())).thenReturn("TOW");
+    when(medusaService.resolveServiceGroup(any()))
+        .thenReturn(new MedusaService.ServiceGroup("TOW", List.of("TOW"), false));
     when(googleMapsService.reverseGeocode(anyDouble(), anyDouble())).thenReturn("Phnom Penh");
   }
 

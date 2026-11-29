@@ -147,7 +147,7 @@ class DependencyFailureIntegrationTest extends FlowTestSupport {
   @Test
   void medusaDown_createSos_is503_andMedusaIsAskedOnEveryAttempt() throws Exception {
     Driver d = newDriver();
-    when(medusaService.resolveServiceGroupKey(any()))
+    when(medusaService.resolveServiceGroup(any()))
         .thenThrow(
             new ServiceUnavailableException("Unable to reach Medusa to validate service group"));
 
@@ -156,7 +156,7 @@ class DependencyFailureIntegrationTest extends FlowTestSupport {
 
     assertThat(first.statusCode()).as(first.body()).isEqualTo(503);
     assertThat(second.statusCode()).as(second.body()).isEqualTo(503);
-    verify(medusaService, times(2)).resolveServiceGroupKey(any());
+    verify(medusaService, times(2)).resolveServiceGroup(any());
   }
 
   @Test

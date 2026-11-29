@@ -32,7 +32,7 @@ public class MechanicSkill {
   private Mechanic mechanic;
 
   // Postgres TEXT[] — allows multiple tags per skill entry (e.g. ["tire", "brake"]).
-  // Searched via unnest() in MechanicRepository.findByH3CellsAndSkillTag.
+  // Searched via unnest() in MechanicRepository.findByH3CellsAndSkillTags.
   @JdbcTypeCode(SqlTypes.ARRAY)
   @Column(name = "skill_tags", columnDefinition = "TEXT[]")
   @ToString.Include

@@ -95,17 +95,23 @@ public class MechanicServiceImpl implements MechanicService {
 
   /**
    * Tags are dispatch keys, not display text, so they are trimmed, upper-cased and de-duplicated on
-   * write to match the SOS problem type (itself upper-cased from the Medusa service group key).
-   * Locale.ROOT keeps the casing stable regardless of the server's default locale.
+   * write to match the SOS problem type (the service group key, normalized the same way by {@link
+   * #normalizeTag}). Locale.ROOT keeps the casing stable regardless of the server's default locale.
    */
   static String[] normalizeTags(List<String> tags) {
     return tags.stream()
+        .map(MechanicServiceImpl::normalizeTag)
         .filter(Objects::nonNull)
-        .map(String::trim)
-        .filter(tag -> !tag.isEmpty())
-        .map(tag -> tag.toUpperCase(Locale.ROOT))
         .distinct()
         .toArray(String[]::new);
+  }
+
+  /** One tag or problem type: trimmed and upper-cased (Locale.ROOT); null when null or blank. */
+  static String normalizeTag(String tag) {
+    if (tag == null || tag.isBlank()) {
+      return null;
+    }
+    return tag.trim().toUpperCase(Locale.ROOT);
   }
 
   @Override
@@ -125,7 +131,8 @@ public class MechanicServiceImpl implements MechanicService {
   @Transactional(readOnly = true)
   public List<MechanicSummaryResponse> findAvailable(
       double lat, double lng, String problemType, int radiusKm) {
-    boolean needsSkills = problemType != null && !problemType.isBlank();
+    String wanted = normalizeTag(problemType);
+    boolean needsSkills = wanted != null;
 
     String centerCell = H3.geoToH3Address(lat, lng, h3Resolution);
     List<String> searchCells =
@@ -162,12 +169,12 @@ public class MechanicServiceImpl implements MechanicService {
                                   s ->
                                       s.getSkillTags() != null
                                           && java.util.Arrays.stream(s.getSkillTags())
-                                              .anyMatch(tag -> tag.equalsIgnoreCase(problemType))))
+                                              .anyMatch(tag -> wanted.equals(normalizeTag(tag)))))
               .toList();
       if (result.isEmpty()) {
         log.debug(
             "problemType '{}' matched no mechanic skill tags; {} nearby candidate(s) excluded",
-            problemType,
+            wanted,
             withSkills.size());
       }
     }

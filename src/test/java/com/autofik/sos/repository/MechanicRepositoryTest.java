@@ -59,13 +59,72 @@ class MechanicRepositoryTest extends RepositoryTestBase {
     Mechanic neverPinged = mechanic(LAT, LNG, CELL, "TOW"); // no ping time on record: kept
     em.flush();
 
-    assertThat(mechanicRepository.findByH3CellsAndSkillTag(List.of(CELL), "TOW", seenSince))
+    assertThat(
+            mechanicRepository.findByH3CellsAndSkillTags(
+                List.of(CELL), new String[] {"TOW"}, false, seenSince))
         .containsExactlyInAnyOrder(match.getMechanicId(), neverPinged.getMechanicId())
         .doesNotContain(
             wrongCell.getMechanicId(),
             wrongSkill.getMechanicId(),
             unavailable.getMechanicId(),
             stale.getMechanicId());
+  }
+
+  @Test
+  void findByH3CellsAndSkillTags_matchesAMechanicHoldingAnyOneOfTheTags() {
+    Mechanic wheel = mechanic(LAT, LNG, CELL, "WHEEL ALIGN.");
+    Mechanic tyre = mechanic(LAT, LNG, CELL, "tyre", "BRAKES"); // any one tag, any casing
+    Mechanic battery = mechanic(LAT, LNG, CELL, "BATTERY");
+    em.flush();
+    String[] flatTyre = {"TYRE", "WHEEL ALIGN.", "MAINTENANCE"};
+    LocalDateTime seen = LocalDateTime.now().minusMinutes(5);
+
+    assertThat(mechanicRepository.findByH3CellsAndSkillTags(List.of(CELL), flatTyre, false, seen))
+        .containsExactlyInAnyOrder(wheel.getMechanicId(), tyre.getMechanicId())
+        .doesNotContain(battery.getMechanicId());
+    assertThat(
+            mechanicRepository.isEligible(
+                wheel.getMechanicId(), List.of(CELL), flatTyre, false, seen, LAT, LNG, 10_000))
+        .isTrue();
+    assertThat(
+            mechanicRepository.isEligible(
+                battery.getMechanicId(), List.of(CELL), flatTyre, false, seen, LAT, LNG, 10_000))
+        .isFalse();
+  }
+
+  @Test
+  void matchAll_offersAnyMechanicWithASkillRow_butNotOneWithNone() {
+    Mechanic wheel = mechanic(LAT, LNG, CELL, "WHEEL ALIGN.");
+    Mechanic battery = mechanic(LAT, LNG, CELL, "BATTERY");
+    Mechanic noSkills = mechanic(LAT, LNG, CELL);
+    em.flush();
+    LocalDateTime seen = LocalDateTime.now().minusMinutes(5);
+
+    assertThat(
+            mechanicRepository.findByH3CellsAndSkillTags(List.of(CELL), new String[0], true, seen))
+        .containsExactlyInAnyOrder(wheel.getMechanicId(), battery.getMechanicId());
+    assertThat(
+            mechanicRepository.isEligible(
+                battery.getMechanicId(),
+                List.of(CELL),
+                new String[0],
+                true,
+                seen,
+                LAT,
+                LNG,
+                10_000))
+        .isTrue();
+    assertThat(
+            mechanicRepository.isEligible(
+                noSkills.getMechanicId(),
+                List.of(CELL),
+                new String[0],
+                true,
+                seen,
+                LAT,
+                LNG,
+                10_000))
+        .isFalse();
   }
 
   @Test
@@ -78,8 +137,8 @@ class MechanicRepositoryTest extends RepositoryTestBase {
     bid(done, finished, BidStatus.ACCEPTED);
 
     assertThat(
-            mechanicRepository.findByH3CellsAndSkillTag(
-                List.of(CELL), "TOW", LocalDateTime.now().minusMinutes(5)))
+            mechanicRepository.findByH3CellsAndSkillTags(
+                List.of(CELL), new String[] {"TOW"}, false, LocalDateTime.now().minusMinutes(5)))
         .containsExactly(finished.getMechanicId());
   }
 
@@ -90,7 +149,8 @@ class MechanicRepositoryTest extends RepositoryTestBase {
    */
   private boolean viaTheAreaMatcher(Mechanic m, List<String> cells, Double broadcastKm) {
     LocalDateTime seen = LocalDateTime.now().minusMinutes(5);
-    List<UUID> coarse = mechanicRepository.findByH3CellsAndSkillTag(cells, "TOW", seen);
+    List<UUID> coarse =
+        mechanicRepository.findByH3CellsAndSkillTags(cells, new String[] {"TOW"}, false, seen);
     if (!coarse.contains(m.getMechanicId())) return false;
     List<UUID> matched =
         broadcastKm != null
@@ -102,7 +162,14 @@ class MechanicRepositoryTest extends RepositoryTestBase {
   private boolean viaTheSingleQuery(Mechanic m, List<String> cells, Double broadcastKm) {
     double radiusM = broadcastKm != null ? broadcastKm * 1000 : 1e12;
     return mechanicRepository.isEligible(
-        m.getMechanicId(), cells, "TOW", LocalDateTime.now().minusMinutes(5), LAT, LNG, radiusM);
+        m.getMechanicId(),
+        cells,
+        new String[] {"TOW"},
+        false,
+        LocalDateTime.now().minusMinutes(5),
+        LAT,
+        LNG,
+        radiusM);
   }
 
   @Test
@@ -184,7 +251,8 @@ class MechanicRepositoryTest extends RepositoryTestBase {
             mechanicRepository.isEligible(
                 UUID.randomUUID(),
                 List.of(CELL),
-                "TOW",
+                new String[] {"TOW"},
+                false,
                 LocalDateTime.now().minusMinutes(5),
                 LAT,
                 LNG,

@@ -35,7 +35,7 @@ class MedusaServiceImplTest {
     server.createContext(
         "/",
         ex -> {
-          seenKey.set(ex.getRequestHeaders().getFirst("x-publishable-api-key"));
+          seenKey.set(ex.getRequestHeaders().getFirst("X-Service-Key"));
           seenPath.set(ex.getRequestURI().getRawPath());
           seenTraceparent.set(ex.getRequestHeaders().getFirst("traceparent"));
           byte[] out = body.getBytes(StandardCharsets.UTF_8);
@@ -75,7 +75,7 @@ class MedusaServiceImplTest {
 
       Observation request = Observation.start("request", tracing.registry);
       try (Observation.Scope ignored = request.openScope()) {
-        observed.resolveServiceGroupKey("sg_1");
+        observed.resolveServiceGroup("sg_1");
       } finally {
         request.stop();
       }
@@ -101,7 +101,7 @@ class MedusaServiceImplTest {
   @Test
   void unobserved_sendsNoTraceparent() {
     body = "{\"service_group\":{\"key\":\"tow\"}}";
-    service().resolveServiceGroupKey("sg_1");
+    service().resolveServiceGroup("sg_1");
     assertThat(seenTraceparent.get()).isNull();
   }
 
@@ -109,18 +109,78 @@ class MedusaServiceImplTest {
   void resolvesTheKey_upperCased_andSendsThePublishableKey() {
     body = "{\"service_group\":{\"id\":\"sg_1\",\"key\":\"tow\",\"label\":\"Towing\"}}";
 
-    assertThat(service().resolveServiceGroupKey("sg_1")).isEqualTo("TOW");
+    assertThat(service().resolveServiceGroup("sg_1").key()).isEqualTo("TOW");
     assertThat(seenKey.get()).isEqualTo("pk_unit");
-    assertThat(seenPath.get()).isEqualTo("/store/service-groups/sg_1");
+    assertThat(seenPath.get()).isEqualTo("/api/admin/internal/service-groups/sg_1");
+  }
+
+  @Test
+  void skillTags_areNormalised_andReturnedWithTheKey() {
+    body =
+        "{\"service_group\":{\"key\":\"flat_tyre\",\"skill_tags\":[{\"id\":\"1\",\"name\":\" tyre \"},{\"id\":\"2\",\"name\":\"Wheel Alignment\"},{\"id\":\"3\",\"name\":\"TYRE\"}]}}";
+
+    var group = service().resolveServiceGroup("sg_1");
+
+    assertThat(group.key()).isEqualTo("FLAT_TYRE");
+    assertThat(group.skillTags()).containsExactly("TYRE", "WHEEL ALIGNMENT");
+  }
+
+  @Test
+  void realAdminResponse_isParsed_extraFieldsIgnored_matchAllFalse() {
+    body =
+        """
+        {"service_group":{"id":"b6a0e557","key":"Accident","label":null,"summary":null,
+        "accent":null,"icon":null,"icon_image":null,"created_at":"2026-11-23T12:09:17.390Z",
+        "updated_at":"2026-11-23T12:10:13.058Z","deleted_at":null,"match_all_skills":false,
+        "skill_tags":[{"id":"a","name":"Brakes"},{"id":"b","name":"Car Film"},
+        {"id":"c","name":"Wheel Alignment"}]}}
+        """;
+
+    var group = service().resolveServiceGroup("sg_1");
+
+    assertThat(group.key()).isEqualTo("ACCIDENT");
+    assertThat(group.skillTags()).containsExactly("BRAKES", "CAR FILM", "WHEEL ALIGNMENT");
+    assertThat(group.matchAllSkills()).isFalse();
+  }
+
+  @Test
+  void matchAllSkills_isCarried() {
+    body = "{\"service_group\":{\"key\":\"Other\",\"match_all_skills\":true,\"skill_tags\":[]}}";
+
+    assertThat(service().resolveServiceGroup("sg_1").matchAllSkills()).isTrue();
+  }
+
+  @Test
+  void key_isTrimmedAndUpperCased_likeSkillTags() {
+    body = "{\"service_group\":{\"key\":\"  flat tyre \"}}";
+    assertThat(service().resolveServiceGroup("sg_1").key()).isEqualTo("FLAT TYRE");
+  }
+
+  @Test
+  void blankKey_becomesEntityNotFound() {
+    body = "{\"service_group\":{\"key\":\"  \"}}";
+    assertThatThrownBy(() -> service().resolveServiceGroup("sg_1"))
+        .isInstanceOf(EntityNotFoundException.class);
+  }
+
+  @Test
+  void noSkillTags_fallsBackToTheKey() {
+    body = "{\"service_group\":{\"key\":\"tow\",\"skill_tags\":[]}}";
+    assertThat(service().resolveServiceGroup("sg_1").skillTags()).containsExactly("TOW");
+
+    body = "{\"service_group\":{\"key\":\"tow\"}}";
+    assertThat(service().resolveServiceGroup("sg_1").skillTags()).containsExactly("TOW");
   }
 
   @Test
   void idWithSlashes_isEncodedIntoOneSegment_notTreatedAsAPath() {
     body = "{\"service_group\":{\"key\":\"x\"}}";
 
-    service().resolveServiceGroupKey("../admin/users");
+    service().resolveServiceGroup("../admin/users");
 
-    assertThat(seenPath.get()).doesNotContain("/admin/users").startsWith("/store/service-groups/");
+    assertThat(seenPath.get())
+        .doesNotContain("/admin/users")
+        .startsWith("/api/admin/internal/service-groups/");
   }
 
   @Test
@@ -128,7 +188,7 @@ class MedusaServiceImplTest {
     status = 404;
     body = "{\"message\":\"nope\"}";
 
-    assertThatThrownBy(() -> service().resolveServiceGroupKey("missing"))
+    assertThatThrownBy(() -> service().resolveServiceGroup("missing"))
         .isInstanceOf(EntityNotFoundException.class)
         .hasMessageContaining("missing");
   }
@@ -137,7 +197,7 @@ class MedusaServiceImplTest {
   void emptyServiceGroup_becomesEntityNotFound() {
     body = "{\"service_group\":null}";
 
-    assertThatThrownBy(() -> service().resolveServiceGroupKey("sg"))
+    assertThatThrownBy(() -> service().resolveServiceGroup("sg"))
         .isInstanceOf(EntityNotFoundException.class);
   }
 
@@ -146,7 +206,7 @@ class MedusaServiceImplTest {
     status = 500;
     body = "{\"message\":\"boom\"}";
 
-    assertThatThrownBy(() -> service().resolveServiceGroupKey("sg"))
+    assertThatThrownBy(() -> service().resolveServiceGroup("sg"))
         .isInstanceOf(ServiceUnavailableException.class);
   }
 
@@ -154,7 +214,7 @@ class MedusaServiceImplTest {
   void malformedJson_becomesServiceUnavailable() {
     body = "<html>gateway error</html>";
 
-    assertThatThrownBy(() -> service().resolveServiceGroupKey("sg"))
+    assertThatThrownBy(() -> service().resolveServiceGroup("sg"))
         .isInstanceOf(ServiceUnavailableException.class);
   }
 
@@ -166,7 +226,7 @@ class MedusaServiceImplTest {
     cfg.setBaseUrl("http://127.0.0.1:1");
     cfg.setPublicKey("k");
 
-    assertThatThrownBy(() -> new MedusaServiceImpl(cfg).resolveServiceGroupKey("sg"))
+    assertThatThrownBy(() -> new MedusaServiceImpl(cfg).resolveServiceGroup("sg"))
         .isInstanceOf(ServiceUnavailableException.class);
   }
 
@@ -193,7 +253,7 @@ class MedusaServiceImplTest {
     long start = System.nanoTime();
 
     try {
-      assertThatThrownBy(() -> new MedusaServiceImpl(cfg).resolveServiceGroupKey("sg"))
+      assertThatThrownBy(() -> new MedusaServiceImpl(cfg).resolveServiceGroup("sg"))
           .isInstanceOf(ServiceUnavailableException.class);
       assertThat((System.nanoTime() - start) / 1_000_000).isLessThan(3_000);
     } finally {
@@ -214,7 +274,7 @@ class MedusaServiceImplTest {
   void nullBody_becomesEntityNotFound() {
     body = "null";
 
-    assertThatThrownBy(() -> service().resolveServiceGroupKey("sg"))
+    assertThatThrownBy(() -> service().resolveServiceGroup("sg"))
         .isInstanceOf(EntityNotFoundException.class);
   }
 }

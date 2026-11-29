@@ -122,6 +122,20 @@ class RouteEtaServiceImplTest {
   }
 
   @Test
+  void currentEta_whenJobEndsDuringMapsCall_cachesNothing() {
+    when(valueOps.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+    // En route when the refresh starts, COMPLETED by the time Google answers.
+    when(sosRequestRepository.findById(sosId))
+        .thenReturn(
+            Optional.of(sosAt(SosStatus.ON_THE_WAY)), Optional.of(sosAt(SosStatus.COMPLETED)));
+    when(googleMapsService.getDistanceInfo(any(), any()))
+        .thenReturn(new DistanceInfo(5200, 3900, "5.2 km", "1 hour 5 mins"));
+
+    assertThat(routeEtaService.currentEta(sosId, START_LAT, START_LNG)).isNull();
+    verify(valueOps, never()).set(anyString(), anyString(), any(Duration.class));
+  }
+
+  @Test
   void currentEta_withinWindowAfterMapsFailure_returnsNullWithoutRetryingMaps() {
     when(valueOps.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(false);
     when(valueOps.get(anyString())).thenReturn(null);
