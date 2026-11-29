@@ -1,6 +1,7 @@
 package com.autofik.sos.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.AdditionalMatchers.aryEq;
@@ -45,6 +46,7 @@ import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.GeometryFactory;
 import org.locationtech.jts.geom.PrecisionModel;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -52,6 +54,8 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.redis.core.RedisOperations;
+import org.springframework.data.redis.core.SessionCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -143,6 +147,7 @@ class SosServiceImplTest {
     ReflectionTestUtils.setField(sosService, "customerWaitMinutes", 10);
     ReflectionTestUtils.setField(sosService, "offerMaxMechanics", 25);
     ReflectionTestUtils.setField(sosService, "offerEstimateMaxAgeSeconds", 300);
+    ReflectionTestUtils.setField(sosService, "offerEtaTtlMinutes", 6);
     // create() runs its writes through the template; run the callback inline.
     lenient()
         .when(transactionTemplate.execute(any()))
@@ -1912,6 +1917,7 @@ class SosServiceImplTest {
     assertThat(inProgressSos.getStatus()).isEqualTo(SosStatus.COMPLETED);
     assertThat(inProgressSos.getJobCompletedAt()).isNotNull();
     verify(billingTokenCutter).consumeAsync(eq(inProgressSos.getSosId()), notNull(), notNull());
+    verify(redisTemplate).delete("sos:offer-eta:" + sosId);
   }
 
   // ── IN_PROGRESS lifecycle ────────────────────────────────────────────────
@@ -2005,6 +2011,7 @@ class SosServiceImplTest {
     assertThat(captor.getValue().toStatus()).isEqualTo(SosStatus.CANCELLED);
     assertThat(captor.getValue().fromStatus()).isEqualTo(SosStatus.PENDING);
     verify(sosEventProducer).publishNotification(any(SosNotificationEvent.class));
+    verify(redisTemplate).delete("sos:offer-eta:" + sosId);
   }
 
   private BidSos bidBy(UUID mechanicUuid, BidStatus status, SosRequest sos) {
@@ -2305,6 +2312,7 @@ class SosServiceImplTest {
     verify(messagingTemplate)
         .convertAndSendToUser(eq(userId.toString()), eq("/queue/sos-updates"), any());
     verify(taskScheduler).schedule(any(Runnable.class), any(java.time.Instant.class));
+    verify(redisTemplate, never()).delete(startsWith("sos:offer-eta:"));
   }
 
   // ── auto-expand widening: state change in a short transaction, fan-out outside it ─────
@@ -2451,6 +2459,7 @@ class SosServiceImplTest {
       verify(taskScheduler).schedule(any(Runnable.class), any(java.time.Instant.class));
     }
     verify(routeEtaService, times(2)).clear(sosId);
+    verify(redisTemplate, never()).delete(startsWith("sos:offer-eta:"));
   }
 
   @Test
@@ -2921,6 +2930,7 @@ class SosServiceImplTest {
         .convertAndSendToUser(eq(mechanicId.toString()), eq("/queue/sos-new-request"), any());
     verify(taskScheduler).schedule(any(Runnable.class), any(java.time.Instant.class));
     verify(routeEtaService).clear(sosId);
+    verify(redisTemplate, never()).delete(startsWith("sos:offer-eta:"));
   }
 
   @Test
@@ -3236,6 +3246,7 @@ class SosServiceImplTest {
     verify(messagingTemplate, never())
         .convertAndSendToUser(
             any(), eq("/queue/sos-updates"), eq(Map.of("type", "SOS_EXPIRED", "sosId", sosId)));
+    verify(redisTemplate).delete("sos:offer-eta:" + sosId);
   }
 
   @Test
@@ -3549,6 +3560,7 @@ class SosServiceImplTest {
     assertThat(sos.getStatus()).isEqualTo(SosStatus.CANCELLED);
     verify(sosRequestRepository).lockStatus(sosId);
     verify(routeEtaService).clear(sosId);
+    verify(redisTemplate).delete("sos:offer-eta:" + sosId);
     ArgumentCaptor<SosStatusHistory> history = ArgumentCaptor.forClass(SosStatusHistory.class);
     verify(sosStatusHistoryRepository).save(history.capture());
     assertThat(history.getValue().getFromStatus()).isEqualTo(SosStatus.ARRIVED);
@@ -4021,6 +4033,75 @@ class SosServiceImplTest {
 
     assertThat(result).isEmpty();
     verify(hashOps, never()).putAll(anyString(), any());
+  }
+
+  // Runs the MULTI/EXEC callback against the mock so the calls inside it can be verified.
+  private void runSessionCallbacks() {
+    when(redisTemplate.opsForHash()).thenReturn(hashOps);
+    when(redisTemplate.execute(any(SessionCallback.class)))
+        .thenAnswer(
+            inv ->
+                ((SessionCallback<?>) inv.getArgument(0)).execute((RedisOperations) redisTemplate));
+  }
+
+  private Map<UUID, com.autofik.sos.dto.external.EtaInfo> oneEstimate() {
+    return new java.util.HashMap<>(
+        Map.of(
+            mechanicId, new com.autofik.sos.dto.external.EtaInfo(800L, 420L, "0.8 km", "7 mins")));
+  }
+
+  @Test
+  void writeOfferEstimates_appliesTheHashAndTheTtlInOneTransaction() {
+    runSessionCallbacks();
+
+    ReflectionTestUtils.invokeMethod(
+        sosService, "writeOfferEstimates", "sos:offer-eta:x", oneEstimate());
+
+    InOrder order = inOrder(redisTemplate, hashOps);
+    order.verify(redisTemplate).multi();
+    order.verify(hashOps).putAll(eq("sos:offer-eta:x"), anyMap());
+    order.verify(redisTemplate).expire("sos:offer-eta:x", Duration.ofMinutes(6));
+    order.verify(redisTemplate).exec();
+  }
+
+  @Test
+  void writeOfferEstimates_reappliesTheSixMinuteTtl_onARefreshOfAnExistingHash() {
+    runSessionCallbacks();
+
+    ReflectionTestUtils.invokeMethod(
+        sosService, "writeOfferEstimates", "sos:offer-eta:x", oneEstimate());
+    ReflectionTestUtils.invokeMethod(
+        sosService, "writeOfferEstimates", "sos:offer-eta:x", oneEstimate());
+
+    verify(hashOps, times(2)).putAll(eq("sos:offer-eta:x"), anyMap());
+    verify(redisTemplate, times(2)).expire("sos:offer-eta:x", Duration.ofMinutes(6));
+  }
+
+  @Test
+  void writeOfferEstimates_aRedisFailure_isSwallowed() {
+    when(redisTemplate.execute(any(SessionCallback.class))).thenThrow(new RuntimeException("down"));
+
+    assertThatCode(
+            () ->
+                ReflectionTestUtils.invokeMethod(
+                    sosService, "writeOfferEstimates", "sos:offer-eta:x", oneEstimate()))
+        .doesNotThrowAnyException();
+  }
+
+  @Test
+  void clearOfferEstimates_isIdempotent_andSurvivesARedisError() {
+    when(redisTemplate.delete(anyString()))
+        .thenReturn(false)
+        .thenThrow(new RuntimeException("down"));
+
+    assertThatCode(
+            () -> {
+              ReflectionTestUtils.invokeMethod(sosService, "clearOfferEstimates", sosId); // absent
+              ReflectionTestUtils.invokeMethod(
+                  sosService, "clearOfferEstimates", sosId); // Redis down
+            })
+        .doesNotThrowAnyException();
+    verify(redisTemplate, times(2)).delete("sos:offer-eta:" + sosId);
   }
 
   @Test
