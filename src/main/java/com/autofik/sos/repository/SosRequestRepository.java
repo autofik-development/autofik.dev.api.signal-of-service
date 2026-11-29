@@ -129,8 +129,12 @@ public interface SosRequestRepository extends JpaRepository<SosRequest, UUID> {
               AND s.bidding_expires_at > :now
               AND ST_DWithin(s.location, m.current_location, m.service_radius_km * 1000)
               AND EXISTS (
-                  SELECT 1 FROM mechanic_skill ms, unnest(ms.skill_tags) tag
-                  WHERE ms.mechanic_profile_id = m.id AND UPPER(tag) = s.problem_type
+                  SELECT 1 FROM mechanic_skill ms
+                  WHERE ms.mechanic_profile_id = m.id
+                    AND (s.match_all_skills OR EXISTS (
+                        SELECT 1 FROM unnest(ms.skill_tags) tag
+                        WHERE UPPER(tag) = ANY(s.required_skill_tags)
+                    ))
               )
               AND NOT EXISTS (
                   SELECT 1 FROM bid_sos b

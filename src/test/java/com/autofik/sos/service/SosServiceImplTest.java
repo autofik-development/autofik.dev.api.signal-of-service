@@ -3,6 +3,7 @@ package com.autofik.sos.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.mockito.AdditionalMatchers.aryEq;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -97,6 +98,8 @@ class SosServiceImplTest {
   private final UUID historyId = UUID.randomUUID();
   private final String serviceGroupId = "sg_01ABC123";
   private final String resolvedKey = "flat_tire";
+  private final MedusaService.ServiceGroup group =
+      new MedusaService.ServiceGroup(resolvedKey, List.of(resolvedKey), false);
   private static final List<BidStatus> LIVE_BIDS = List.of(BidStatus.PENDING, BidStatus.ACCEPTED);
 
   private User user;
@@ -159,6 +162,7 @@ class SosServiceImplTest {
         SosRequest.builder()
             .sosId(sosId)
             .problemType(resolvedKey)
+            .requiredSkillTags(new String[] {resolvedKey})
             .status(SosStatus.PENDING)
             .user(user)
             .vehicle(vehicle)
@@ -203,7 +207,7 @@ class SosServiceImplTest {
     when(sosRequestRepository.existsByUserUserIdAndStatusIn(eq(userId), any())).thenReturn(false);
     when(redisTemplate.opsForValue()).thenReturn(valueOps);
     when(valueOps.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
-    when(medusaService.resolveServiceGroupKey(serviceGroupId)).thenReturn(resolvedKey);
+    when(medusaService.resolveServiceGroup(serviceGroupId)).thenReturn(group);
   }
 
   // Mimics @UuidGenerator assigning the id synchronously on save, since create() reads
@@ -227,6 +231,7 @@ class SosServiceImplTest {
     return SosRequest.builder()
         .sosId(sosId)
         .problemType(resolvedKey)
+        .requiredSkillTags(new String[] {resolvedKey})
         .status(status)
         .location(GEO.createPoint(new Coordinate(104.9282, 11.5573)))
         .user(user)
@@ -567,7 +572,7 @@ class SosServiceImplTest {
     when(sosRequestRepository.existsByUserUserIdAndStatusIn(eq(userId), any())).thenReturn(false);
     when(redisTemplate.opsForValue()).thenReturn(valueOps);
     when(valueOps.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
-    when(medusaService.resolveServiceGroupKey(serviceGroupId))
+    when(medusaService.resolveServiceGroup(serviceGroupId))
         .thenThrow(new EntityNotFoundException("Service group not found: " + serviceGroupId));
     CreateSosRequest request =
         new CreateSosRequest(userId, serviceGroupId, null, 13.7, 100.5, vehicleId, null);
@@ -588,7 +593,7 @@ class SosServiceImplTest {
     when(sosRequestRepository.existsByUserUserIdAndStatusIn(eq(userId), any())).thenReturn(false);
     when(redisTemplate.opsForValue()).thenReturn(valueOps);
     when(valueOps.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
-    when(medusaService.resolveServiceGroupKey(serviceGroupId))
+    when(medusaService.resolveServiceGroup(serviceGroupId))
         .thenThrow(new com.autofik.sos.exception.ServiceUnavailableException("Medusa down"));
     CreateSosRequest request =
         new CreateSosRequest(userId, serviceGroupId, null, 13.7, 100.5, vehicleId, null);
@@ -616,7 +621,7 @@ class SosServiceImplTest {
         .isInstanceOf(com.autofik.sos.exception.PlanRequiredException.class);
 
     verify(redisTemplate).delete(endsWith(userId.toString()));
-    verify(medusaService, never()).resolveServiceGroupKey(any());
+    verify(medusaService, never()).resolveServiceGroup(any());
   }
 
   @Test
@@ -637,7 +642,7 @@ class SosServiceImplTest {
     when(sosRequestRepository.existsByUserUserIdAndStatusIn(eq(userId), any())).thenReturn(false);
     when(redisTemplate.opsForValue()).thenReturn(valueOps);
     when(valueOps.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
-    when(medusaService.resolveServiceGroupKey(serviceGroupId))
+    when(medusaService.resolveServiceGroup(serviceGroupId))
         .thenThrow(new EntityNotFoundException("Service group not found"));
     when(redisTemplate.delete(anyString()))
         .thenThrow(new org.springframework.data.redis.RedisConnectionFailureException("down"));
@@ -656,7 +661,7 @@ class SosServiceImplTest {
         new CreateSosRequest(userId, serviceGroupId, null, 13.7563, 100.5018, vehicleId, 15);
     when(ssoProjection.user(userId)).thenReturn(user);
     when(ssoProjection.vehicle(vehicleId, user)).thenReturn(vehicle);
-    when(mechanicRepository.findByH3CellsAndSkillTag(any(), any(), any()))
+    when(mechanicRepository.findByH3CellsAndSkillTags(any(), any(), anyBoolean(), any()))
         .thenReturn(ids(mechanic));
     stubSaveAssignsSosId();
     when(googleMapsService.reverseGeocode(anyDouble(), anyDouble())).thenReturn(null);
@@ -748,7 +753,7 @@ class SosServiceImplTest {
         .thenReturn(false, true);
     when(redisTemplate.opsForValue()).thenReturn(valueOps);
     when(valueOps.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
-    when(medusaService.resolveServiceGroupKey(serviceGroupId)).thenReturn(resolvedKey);
+    when(medusaService.resolveServiceGroup(serviceGroupId)).thenReturn(group);
     CreateSosRequest request =
         new CreateSosRequest(userId, serviceGroupId, null, 13.7, 100.5, vehicleId, null);
 
@@ -776,7 +781,7 @@ class SosServiceImplTest {
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("active SOS request");
 
-    verify(medusaService, never()).resolveServiceGroupKey(any());
+    verify(medusaService, never()).resolveServiceGroup(any());
     verify(userRepository, never()).findById(any());
   }
 
@@ -792,7 +797,7 @@ class SosServiceImplTest {
         .isInstanceOf(TooManyRequestsException.class)
         .hasMessageContaining("60 seconds");
 
-    verify(medusaService, never()).resolveServiceGroupKey(any());
+    verify(medusaService, never()).resolveServiceGroup(any());
     verify(userRepository, never()).findById(any());
   }
 
@@ -800,14 +805,14 @@ class SosServiceImplTest {
   void create_redisDown_failsOpen_andStillCreatesTheTicket() {
     when(sosRequestRepository.existsByUserUserIdAndStatusIn(eq(userId), any())).thenReturn(false);
     when(redisTemplate.opsForValue()).thenReturn(valueOps);
-    when(medusaService.resolveServiceGroupKey(serviceGroupId)).thenReturn(resolvedKey);
+    when(medusaService.resolveServiceGroup(serviceGroupId)).thenReturn(group);
     when(valueOps.setIfAbsent(anyString(), anyString(), any(Duration.class)))
         .thenThrow(new org.springframework.data.redis.RedisConnectionFailureException("down"));
     CreateSosRequest request =
         new CreateSosRequest(userId, serviceGroupId, null, 13.7563, 100.5018, vehicleId, 15);
     when(ssoProjection.user(userId)).thenReturn(user);
     when(ssoProjection.vehicle(vehicleId, user)).thenReturn(vehicle);
-    when(mechanicRepository.findByH3CellsAndSkillTag(any(), any(), any()))
+    when(mechanicRepository.findByH3CellsAndSkillTags(any(), any(), anyBoolean(), any()))
         .thenReturn(ids(mechanic));
     stubSaveAssignsSosId();
     when(googleMapsService.reverseGeocode(anyDouble(), anyDouble())).thenReturn(null);
@@ -826,7 +831,7 @@ class SosServiceImplTest {
         new CreateSosRequest(userId, serviceGroupId, null, 13.7563, 100.5018, vehicleId, 15);
     when(ssoProjection.user(userId)).thenReturn(user);
     when(ssoProjection.vehicle(vehicleId, user)).thenReturn(vehicle);
-    when(mechanicRepository.findByH3CellsAndSkillTag(any(), any(), any()))
+    when(mechanicRepository.findByH3CellsAndSkillTags(any(), any(), anyBoolean(), any()))
         .thenReturn(ids(mechanic));
     stubSaveAssignsSosId();
     when(googleMapsService.reverseGeocode(anyDouble(), anyDouble())).thenReturn(null);
@@ -865,11 +870,11 @@ class SosServiceImplTest {
     when(sosRequestRepository.existsByUserUserIdAndStatusIn(eq(userId), any())).thenReturn(false);
     when(redisTemplate.opsForValue()).thenReturn(valueOps);
     when(valueOps.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
-    when(medusaService.resolveServiceGroupKey(any()))
+    when(medusaService.resolveServiceGroup(any()))
         .thenAnswer(
             inv -> {
               assertThat(inTx.get()).as("Medusa called inside the transaction").isFalse();
-              return resolvedKey;
+              return group;
             });
     when(googleMapsService.reverseGeocode(anyDouble(), anyDouble()))
         .thenAnswer(
@@ -879,7 +884,7 @@ class SosServiceImplTest {
             });
     when(ssoProjection.user(userId)).thenReturn(user);
     when(ssoProjection.vehicle(vehicleId, user)).thenReturn(vehicle);
-    when(mechanicRepository.findByH3CellsAndSkillTag(any(), any(), any()))
+    when(mechanicRepository.findByH3CellsAndSkillTags(any(), any(), anyBoolean(), any()))
         .thenReturn(ids(mechanic));
     stubSaveAssignsSosId();
     when(sosMapper.toResponse(any(SosRequest.class))).thenReturn(sosResponse);
@@ -894,7 +899,7 @@ class SosServiceImplTest {
     stubCreateGuards();
     when(ssoProjection.user(userId)).thenReturn(user);
     when(ssoProjection.vehicle(vehicleId, user)).thenReturn(vehicle);
-    when(mechanicRepository.findByH3CellsAndSkillTag(any(), any(), any()))
+    when(mechanicRepository.findByH3CellsAndSkillTags(any(), any(), anyBoolean(), any()))
         .thenReturn(ids(mechanic));
     stubSaveAssignsSosId();
     when(googleMapsService.reverseGeocode(anyDouble(), anyDouble())).thenReturn(null);
@@ -926,7 +931,7 @@ class SosServiceImplTest {
             .currentLocation(GEO.createPoint(new Coordinate(100.5020, 13.7560)))
             .build();
     // `mechanic` is parked in Phnom Penh, far from the request — it should get no estimate.
-    when(mechanicRepository.findByH3CellsAndSkillTag(any(), any(), any()))
+    when(mechanicRepository.findByH3CellsAndSkillTags(any(), any(), anyBoolean(), any()))
         .thenReturn(ids(mechanic, near));
     when(mechanicRepository.filterByRadiusAndBroadcast(
             any(), anyDouble(), anyDouble(), anyDouble()))
@@ -958,7 +963,7 @@ class SosServiceImplTest {
         new CreateSosRequest(userId, serviceGroupId, null, 13.7563, 100.5018, vehicleId, 15);
     when(ssoProjection.user(userId)).thenReturn(user);
     when(ssoProjection.vehicle(vehicleId, user)).thenReturn(vehicle);
-    when(mechanicRepository.findByH3CellsAndSkillTag(any(), any(), any()))
+    when(mechanicRepository.findByH3CellsAndSkillTags(any(), any(), anyBoolean(), any()))
         .thenReturn(ids(mechanic));
     when(mechanicRepository.filterByRadiusAndBroadcast(
             any(), anyDouble(), anyDouble(), anyDouble()))
@@ -986,7 +991,7 @@ class SosServiceImplTest {
         new CreateSosRequest(userId, serviceGroupId, null, 13.7563, 100.5018, vehicleId, null);
     when(ssoProjection.user(userId)).thenReturn(user);
     when(ssoProjection.vehicle(vehicleId, user)).thenReturn(vehicle);
-    when(mechanicRepository.findByH3CellsAndSkillTag(any(), any(), any()))
+    when(mechanicRepository.findByH3CellsAndSkillTags(any(), any(), anyBoolean(), any()))
         .thenReturn(ids(mechanic));
     when(mechanicRepository.filterByRadiusAndBroadcast(
             any(), anyDouble(), anyDouble(), anyDouble()))
@@ -1015,7 +1020,7 @@ class SosServiceImplTest {
         new CreateSosRequest(userId, serviceGroupId, null, 13.7563, 100.5018, vehicleId, 15);
     when(ssoProjection.user(userId)).thenReturn(user);
     when(ssoProjection.vehicle(vehicleId, user)).thenReturn(vehicle);
-    when(mechanicRepository.findByH3CellsAndSkillTag(any(), any(), any()))
+    when(mechanicRepository.findByH3CellsAndSkillTags(any(), any(), anyBoolean(), any()))
         .thenReturn(ids(mechanic));
     when(mechanicRepository.filterByRadiusAndBroadcast(
             any(), anyDouble(), anyDouble(), anyDouble()))
@@ -1051,7 +1056,7 @@ class SosServiceImplTest {
         new CreateSosRequest(userId, serviceGroupId, null, 13.7563, 100.5018, vehicleId, 15);
     when(ssoProjection.user(userId)).thenReturn(user);
     when(ssoProjection.vehicle(vehicleId, user)).thenReturn(vehicle);
-    when(mechanicRepository.findByH3CellsAndSkillTag(any(), any(), any()))
+    when(mechanicRepository.findByH3CellsAndSkillTags(any(), any(), anyBoolean(), any()))
         .thenReturn(ids(mechanic));
     when(mechanicRepository.filterByRadiusAndBroadcast(
             any(), anyDouble(), anyDouble(), anyDouble()))
@@ -1087,7 +1092,7 @@ class SosServiceImplTest {
     when(ssoProjection.vehicle(vehicleId, user)).thenReturn(vehicle);
     // 1st call (resolving @15km): none. 2nd call (resolving @20km): found, stop escalating.
     // 3rd+ calls: fanOutToNearbyMechanics's own independent lookup.
-    when(mechanicRepository.findByH3CellsAndSkillTag(any(), any(), any()))
+    when(mechanicRepository.findByH3CellsAndSkillTags(any(), any(), anyBoolean(), any()))
         .thenReturn(ids(), ids(mechanic), ids(mechanic));
     stubSaveAssignsSosId();
     when(googleMapsService.reverseGeocode(anyDouble(), anyDouble())).thenReturn(null);
@@ -1109,7 +1114,7 @@ class SosServiceImplTest {
         new CreateSosRequest(userId, serviceGroupId, null, 13.7563, 100.5018, vehicleId, null);
     when(ssoProjection.user(userId)).thenReturn(user);
     when(ssoProjection.vehicle(vehicleId, user)).thenReturn(vehicle);
-    // findByH3CellsAndSkillTag left unstubbed: Mockito's default for an unstubbed List-returning
+    // findByH3CellsAndSkillTags left unstubbed: Mockito's default for an unstubbed List-returning
     // method is an empty list, i.e. "no mechanics anywhere," on every call.
     stubSaveAssignsSosId();
     when(googleMapsService.reverseGeocode(anyDouble(), anyDouble())).thenReturn(null);
@@ -1271,6 +1276,7 @@ class SosServiceImplTest {
     return SosRequest.builder()
         .sosId(sosId)
         .problemType(resolvedKey)
+        .requiredSkillTags(new String[] {resolvedKey})
         .status(SosStatus.IN_PROGRESS)
         .user(user)
         .vehicle(vehicle)
@@ -1454,7 +1460,8 @@ class SosServiceImplTest {
     when(mechanicRepository.isEligible(
             eq(mechanicId),
             anyList(),
-            eq(resolvedKey),
+            aryEq(new String[] {resolvedKey}),
+            eq(false),
             any(),
             anyDouble(),
             anyDouble(),
@@ -1610,7 +1617,8 @@ class SosServiceImplTest {
     MechanicSummaryResponse summary =
         new MechanicSummaryResponse(mechanicId, "Bob", null, null, null, true, 11.56, 104.93, null);
     when(sosRequestRepository.findById(sosId)).thenReturn(Optional.of(pendingSos));
-    when(mechanicRepository.findByH3CellsAndSkillTag(anyList(), eq(resolvedKey), any()))
+    when(mechanicRepository.findByH3CellsAndSkillTags(
+            anyList(), aryEq(new String[] {resolvedKey}), eq(false), any()))
         .thenReturn(ids(mechanic));
     when(mechanicRepository.filterByRadiusAndBroadcast(
             anyList(), anyDouble(), anyDouble(), eq(25_000.0)))
@@ -1628,7 +1636,8 @@ class SosServiceImplTest {
     pendingSos.setLocation(GEO.createPoint(new Coordinate(104.9282, 11.5573)));
     // broadcastRadiusKm left null — a legacy ticket predating the auto-expand feature.
     when(sosRequestRepository.findById(sosId)).thenReturn(Optional.of(pendingSos));
-    when(mechanicRepository.findByH3CellsAndSkillTag(anyList(), eq(resolvedKey), any()))
+    when(mechanicRepository.findByH3CellsAndSkillTags(
+            anyList(), aryEq(new String[] {resolvedKey}), eq(false), any()))
         .thenReturn(ids(mechanic));
     when(mechanicRepository.filterByRadiusAndBroadcast(
             anyList(), anyDouble(), anyDouble(), eq(15_000.0))) // sos.broadcast.default-km
@@ -1667,7 +1676,8 @@ class SosServiceImplTest {
     assertThatThrownBy(() -> sosService.getNearbyMechanics(sosId, mechanicId))
         .isInstanceOf(EntityNotFoundException.class);
     verifyNoInteractions(mechanicMapper);
-    verify(mechanicRepository, never()).findByH3CellsAndSkillTag(anyList(), any(), any());
+    verify(mechanicRepository, never())
+        .findByH3CellsAndSkillTags(anyList(), any(), anyBoolean(), any());
   }
 
   // ── proposeStatusChange ───────────────────────────────────────────────────
@@ -1679,6 +1689,7 @@ class SosServiceImplTest {
         SosRequest.builder()
             .sosId(sosId)
             .problemType(resolvedKey)
+            .requiredSkillTags(new String[] {resolvedKey})
             .status(SosStatus.IN_PROGRESS)
             .user(user)
             .vehicle(vehicle)
@@ -1763,6 +1774,7 @@ class SosServiceImplTest {
         SosRequest.builder()
             .sosId(sosId)
             .problemType(resolvedKey)
+            .requiredSkillTags(new String[] {resolvedKey})
             .status(SosStatus.ARRIVED)
             .user(user)
             .vehicle(vehicle)
@@ -1801,6 +1813,7 @@ class SosServiceImplTest {
         SosRequest.builder()
             .sosId(sosId)
             .problemType(resolvedKey)
+            .requiredSkillTags(new String[] {resolvedKey})
             .status(SosStatus.IN_PROGRESS)
             .user(user)
             .vehicle(vehicle)
@@ -1822,6 +1835,7 @@ class SosServiceImplTest {
         SosRequest.builder()
             .sosId(sosId)
             .problemType(resolvedKey)
+            .requiredSkillTags(new String[] {resolvedKey})
             .status(SosStatus.ACCEPTED)
             .user(user)
             .vehicle(vehicle)
@@ -1868,6 +1882,7 @@ class SosServiceImplTest {
         SosRequest.builder()
             .sosId(sosId)
             .problemType(resolvedKey)
+            .requiredSkillTags(new String[] {resolvedKey})
             .status(SosStatus.IN_PROGRESS)
             .jobStartedAt(LocalDateTime.now().minusMinutes(24))
             .user(user)
@@ -1939,6 +1954,7 @@ class SosServiceImplTest {
         SosRequest.builder()
             .sosId(sosId)
             .problemType(resolvedKey)
+            .requiredSkillTags(new String[] {resolvedKey})
             .status(SosStatus.ACCEPTED)
             .user(user)
             .vehicle(vehicle)
@@ -2096,6 +2112,7 @@ class SosServiceImplTest {
         SosRequest.builder()
             .sosId(sosId)
             .problemType(resolvedKey)
+            .requiredSkillTags(new String[] {resolvedKey})
             .status(SosStatus.COMPLETED)
             .user(user)
             .vehicle(vehicle)
@@ -2112,6 +2129,7 @@ class SosServiceImplTest {
         SosRequest.builder()
             .sosId(sosId)
             .problemType(resolvedKey)
+            .requiredSkillTags(new String[] {resolvedKey})
             .status(SosStatus.CANCELLED)
             .user(user)
             .vehicle(vehicle)
@@ -2301,7 +2319,7 @@ class SosServiceImplTest {
     when(bidSosRepository.existsBySosRequestSosId(sosId)).thenReturn(false);
     // Lenient: the dispatch tests below replace these stubs.
     lenient()
-        .when(mechanicRepository.findByH3CellsAndSkillTag(any(), any(), any()))
+        .when(mechanicRepository.findByH3CellsAndSkillTags(any(), any(), anyBoolean(), any()))
         .thenReturn(ids(mechanic));
     lenient()
         .when(
@@ -2480,7 +2498,7 @@ class SosServiceImplTest {
             .phoneNumber("2")
             .email("o@x.com")
             .build();
-    when(mechanicRepository.findByH3CellsAndSkillTag(any(), any(), any()))
+    when(mechanicRepository.findByH3CellsAndSkillTags(any(), any(), anyBoolean(), any()))
         .thenReturn(ids(mechanic, other));
     when(mechanicRepository.filterByRadiusAndBroadcast(
             any(), anyDouble(), anyDouble(), anyDouble()))
@@ -2577,7 +2595,9 @@ class SosServiceImplTest {
 
     ArgumentCaptor<java.time.LocalDateTime> since =
         ArgumentCaptor.forClass(java.time.LocalDateTime.class);
-    verify(mechanicRepository).findByH3CellsAndSkillTag(any(), eq(resolvedKey), since.capture());
+    verify(mechanicRepository)
+        .findByH3CellsAndSkillTags(
+            any(), aryEq(new String[] {resolvedKey}), eq(false), since.capture());
     assertThat(since.getValue())
         .isBetween(before.minusSeconds(5), java.time.LocalDateTime.now().minusMinutes(5));
     assertThat(sos.getStatus()).isEqualTo(SosStatus.PENDING);
@@ -2599,7 +2619,7 @@ class SosServiceImplTest {
     Mechanic near = otherMechanic(104.9283);
     Mechanic far = otherMechanic(104.9284);
     Mechanic unknown = otherMechanic(104.9285);
-    when(mechanicRepository.findByH3CellsAndSkillTag(any(), any(), any()))
+    when(mechanicRepository.findByH3CellsAndSkillTags(any(), any(), anyBoolean(), any()))
         .thenReturn(ids(near, far, unknown));
     when(mechanicRepository.filterByRadiusAndBroadcast(
             any(), anyDouble(), anyDouble(), anyDouble()))
@@ -2638,7 +2658,8 @@ class SosServiceImplTest {
   void fanOut_roadEtaCapDisabled_offersEveryone() {
     expiringSosWithRadius();
     Mechanic far = otherMechanic(104.9284);
-    when(mechanicRepository.findByH3CellsAndSkillTag(any(), any(), any())).thenReturn(ids(far));
+    when(mechanicRepository.findByH3CellsAndSkillTags(any(), any(), anyBoolean(), any()))
+        .thenReturn(ids(far));
     when(mechanicRepository.filterByRadiusAndBroadcast(
             any(), anyDouble(), anyDouble(), anyDouble()))
         .thenReturn(ids(far));
@@ -2658,7 +2679,7 @@ class SosServiceImplTest {
     expiringSosWithRadius();
     Mechanic near = otherMechanic(104.9283);
     Mechanic far = otherMechanic(104.9284);
-    when(mechanicRepository.findByH3CellsAndSkillTag(any(), any(), any()))
+    when(mechanicRepository.findByH3CellsAndSkillTags(any(), any(), anyBoolean(), any()))
         .thenReturn(ids(near, far));
     when(mechanicRepository.filterByRadiusAndBroadcast(
             any(), anyDouble(), anyDouble(), anyDouble()))
@@ -2680,7 +2701,8 @@ class SosServiceImplTest {
   void fanOut_aFailedStatisticsWrite_doesNotStopTheOffer() {
     expiringSosWithRadius();
     Mechanic near = otherMechanic(104.9283);
-    when(mechanicRepository.findByH3CellsAndSkillTag(any(), any(), any())).thenReturn(ids(near));
+    when(mechanicRepository.findByH3CellsAndSkillTags(any(), any(), anyBoolean(), any()))
+        .thenReturn(ids(near));
     when(mechanicRepository.filterByRadiusAndBroadcast(
             any(), anyDouble(), anyDouble(), anyDouble()))
         .thenReturn(ids(near));
@@ -2700,7 +2722,7 @@ class SosServiceImplTest {
     expiringSosWithRadius();
     Mechanic releaser = otherMechanic(104.9283);
     Mechanic other = otherMechanic(104.9284);
-    when(mechanicRepository.findByH3CellsAndSkillTag(any(), any(), any()))
+    when(mechanicRepository.findByH3CellsAndSkillTags(any(), any(), anyBoolean(), any()))
         .thenReturn(ids(releaser, other));
     when(mechanicRepository.filterByRadiusAndBroadcast(
             any(), anyDouble(), anyDouble(), anyDouble()))
@@ -2869,7 +2891,7 @@ class SosServiceImplTest {
             .phoneNumber("2")
             .email("o@x.com")
             .build();
-    when(mechanicRepository.findByH3CellsAndSkillTag(any(), any(), any()))
+    when(mechanicRepository.findByH3CellsAndSkillTags(any(), any(), anyBoolean(), any()))
         .thenReturn(ids(mechanic, other));
     when(mechanicRepository.filterByRadiusAndBroadcast(
             any(), anyDouble(), anyDouble(), anyDouble()))
@@ -2992,6 +3014,7 @@ class SosServiceImplTest {
     return SosRequest.builder()
         .sosId(id)
         .problemType(problemType)
+        .requiredSkillTags(new String[] {problemType})
         .status(SosStatus.PENDING)
         .location(GEO.createPoint(new Coordinate(104.9282, 11.5573)))
         .user(user)
@@ -4058,7 +4081,8 @@ class SosServiceImplTest {
   void getNearbyMechanics_nobodyInTheCells_isEmpty() {
     pendingSos.setLocation(GEO.createPoint(new Coordinate(104.9282, 11.5573)));
     when(sosRequestRepository.findById(sosId)).thenReturn(Optional.of(pendingSos));
-    when(mechanicRepository.findByH3CellsAndSkillTag(anyList(), eq(resolvedKey), any()))
+    when(mechanicRepository.findByH3CellsAndSkillTags(
+            anyList(), aryEq(new String[] {resolvedKey}), eq(false), any()))
         .thenReturn(List.of());
 
     assertThat(sosService.getNearbyMechanics(sosId, userId)).isEmpty();
@@ -4070,7 +4094,8 @@ class SosServiceImplTest {
   void getNearbyMechanics_nobodyWithinTheRadius_isEmpty() {
     pendingSos.setLocation(GEO.createPoint(new Coordinate(104.9282, 11.5573)));
     when(sosRequestRepository.findById(sosId)).thenReturn(Optional.of(pendingSos));
-    when(mechanicRepository.findByH3CellsAndSkillTag(anyList(), eq(resolvedKey), any()))
+    when(mechanicRepository.findByH3CellsAndSkillTags(
+            anyList(), aryEq(new String[] {resolvedKey}), eq(false), any()))
         .thenReturn(ids(mechanic));
     when(mechanicRepository.filterByRadiusAndBroadcast(
             anyList(), anyDouble(), anyDouble(), anyDouble()))

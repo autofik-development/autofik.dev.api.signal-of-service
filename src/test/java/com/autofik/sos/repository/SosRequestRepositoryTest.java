@@ -47,6 +47,36 @@ class SosRequestRepositoryTest extends RepositoryTestBase {
   }
 
   @Test
+  void findOpenIdsNear_matchesAnyOneOfTheTicketsRequiredTags() {
+    Mechanic m = mechanic(LAT, LNG, null, "WHEEL ALIGN.");
+    SosRequest flatTyre = sos(user(), SosStatus.PENDING, "FLAT_TYRE", LAT, LNG);
+    flatTyre.setRequiredSkillTags(new String[] {"TYRE", "WHEEL ALIGN.", "MAINTENANCE"});
+    SosRequest battery = sos(user(), SosStatus.PENDING, "BATTERY", LAT, LNG);
+    battery.setRequiredSkillTags(new String[] {"ELECTRICAL", "DIAGNOSTIC"});
+    em.flush();
+
+    assertThat(sosRequestRepository.findOpenIdsNear(m.getMechanicId(), LocalDateTime.now(), 10))
+        .containsExactly(flatTyre.getSosId());
+  }
+
+  @Test
+  void findOpenIdsNear_matchAllTicket_isOpenToAnySkilledMechanic() {
+    Mechanic skilled = mechanic(LAT, LNG, null, "BATTERY");
+    Mechanic noSkills = mechanic(LAT, LNG, null);
+    SosRequest other = sos(user(), SosStatus.PENDING, "OTHER", LAT, LNG);
+    other.setRequiredSkillTags(new String[0]);
+    other.setMatchAllSkills(true);
+    em.flush();
+
+    assertThat(
+            sosRequestRepository.findOpenIdsNear(skilled.getMechanicId(), LocalDateTime.now(), 10))
+        .containsExactly(other.getSosId());
+    assertThat(
+            sosRequestRepository.findOpenIdsNear(noSkills.getMechanicId(), LocalDateTime.now(), 10))
+        .isEmpty();
+  }
+
+  @Test
   void findOpenIdsNear_isNewestFirst_andHonoursTheLimit() throws Exception {
     Mechanic m = mechanic(LAT, LNG, null, "TOW");
     SosRequest older = sos(user(), SosStatus.PENDING, "TOW", LAT, LNG);

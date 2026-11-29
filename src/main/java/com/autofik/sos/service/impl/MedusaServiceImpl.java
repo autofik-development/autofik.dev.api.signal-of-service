@@ -9,6 +9,8 @@ import io.micrometer.observation.ObservationRegistry;
 import jakarta.persistence.EntityNotFoundException;
 import java.net.http.HttpClient;
 import java.time.Duration;
+import java.util.List;
+import java.util.Objects;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -52,18 +54,18 @@ public class MedusaServiceImpl implements MedusaService {
         RestClient.builder()
             .requestFactory(requestFactory)
             .baseUrl(config.getBaseUrl())
-            .defaultHeader("x-publishable-api-key", config.getPublicKey())
+            .defaultHeader("X-Service-Key", config.getPublicKey())
             // An http.client.requests span under the SOS create that waits on it, and traceparent
             // on the request. The registry rather than Boot's RestClient.Builder, which this
             // module does not have, so the JDK factory and timeouts above stay. No header is
-            // recorded (the publishable key stays off the span), and the URL loses its query.
+            // recorded (the service key stays off the span), and the URL loses its query.
             .observationRegistry(observationRegistry)
             .observationConvention(new TracingConfig.QuerylessClientRequestConvention())
             .build();
   }
 
   /**
-   * Resolves the operational key for a specific service group by querying Medusa's store endpoint.
+   * Resolves the key and skill tags of a service group from the admin internal endpoint.
    *
    * <p>This method handles external HTTP 404 statuses as explicit resource misses, translating them
    * into standard persistence layer exceptions for downstream uniformity.
@@ -74,12 +76,12 @@ public class MedusaServiceImpl implements MedusaService {
    * @throws IllegalStateException If a connection timeout, bad handshake, or server error occurs.
    */
   @Override
-  public String resolveServiceGroupKey(String serviceGroupId) {
+  public ServiceGroup resolveServiceGroup(String serviceGroupId) {
     try {
       MedusaServiceGroupResponse response =
           restClient
               .get()
-              .uri("/store/service-groups/{id}", serviceGroupId)
+              .uri("/api/admin/internal/service-groups/{id}", serviceGroupId)
               .retrieve()
               .body(MedusaServiceGroupResponse.class);
 
@@ -88,7 +90,18 @@ public class MedusaServiceImpl implements MedusaService {
         throw new EntityNotFoundException("Service group not found: " + serviceGroupId);
       }
 
-      return response.serviceGroup().key().toUpperCase();
+      String key = response.serviceGroup().key().toUpperCase();
+      List<MedusaServiceGroupResponse.SkillTag> raw = response.serviceGroup().skillTags();
+      String[] tags =
+          raw == null
+              ? new String[0]
+              : MechanicServiceImpl.normalizeTags(
+                  raw.stream().filter(Objects::nonNull).map(t -> t.name()).toList());
+      // No tags configured: match on the key alone rather than offering the SOS to every mechanic.
+      return new ServiceGroup(
+          key,
+          tags.length == 0 ? List.of(key) : List.of(tags),
+          Boolean.TRUE.equals(response.serviceGroup().matchAllSkills()));
     } catch (HttpClientErrorException.NotFound e) {
       // Explicit 404 from external API map nicely to domestic entity misses
       throw new EntityNotFoundException("Service group not found: " + serviceGroupId);

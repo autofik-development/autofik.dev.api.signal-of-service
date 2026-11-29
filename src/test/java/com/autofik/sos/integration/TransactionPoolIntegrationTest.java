@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.Mockito.when;
 
+import com.autofik.sos.service.MedusaService;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -64,11 +65,11 @@ class TransactionPoolIntegrationTest extends IntegrationTestBase {
 
   @Test
   void slowExternalCalls_doNotHoldDatabaseConnections() throws Exception {
-    when(medusaService.resolveServiceGroupKey(any()))
+    when(medusaService.resolveServiceGroup(any()))
         .thenAnswer(
             inv -> {
               Thread.sleep(SLOW_EXTERNAL_CALL.toMillis());
-              return "flat_tire";
+              return new MedusaService.ServiceGroup("FLAT_TIRE", List.of("FLAT_TIRE"), false);
             });
     when(googleMapsService.reverseGeocode(anyDouble(), anyDouble()))
         .thenAnswer(

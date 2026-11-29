@@ -6,7 +6,9 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 import lombok.*;
+import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.UuidGenerator;
+import org.hibernate.type.SqlTypes;
 import org.locationtech.jts.geom.Point;
 
 /**
@@ -35,6 +37,19 @@ public class SosRequest {
   // Category of the roadside issue, e.g. "flat tire", "battery", "engine failure"
   @Column(name = "problem_type", nullable = false)
   private String problemType;
+
+  // Upper-case skill tags; a mechanic holding any one of them is offered this request. Set from the
+  // admin service group at create time (see MedusaService.ServiceGroup).
+  @JdbcTypeCode(SqlTypes.ARRAY)
+  @Column(name = "required_skill_tags", columnDefinition = "TEXT[]", nullable = false)
+  @Builder.Default
+  private String[] requiredSkillTags = new String[0];
+
+  // True when any mechanic with at least one skill tag is offered this request (the "Other" group);
+  // requiredSkillTags is then ignored.
+  @Column(name = "match_all_skills", nullable = false)
+  @Builder.Default
+  private boolean matchAllSkills = false;
 
   // Free-text details the user provides about the problem
   @Column(columnDefinition = "TEXT")

@@ -158,6 +158,14 @@ public class RouteEtaServiceImpl implements RouteEtaService {
     // No key, quota exhausted, or no drivable route: show no ETA rather than a made-up one.
     if (info == null) return null;
 
+    // The Google call is slow; the job may have ended and clear() run meanwhile. Writing now would
+    // bring the snapshot back for a finished SOS, so look again before caching.
+    SosRequest latest = sosRequestRepository.findById(sosId).orElse(null);
+    if (latest == null || !EN_ROUTE.contains(latest.getStatus())) {
+      clear(sosId);
+      return null;
+    }
+
     EtaSnapshot snapshot =
         new EtaSnapshot(
             info.distanceMeters(),

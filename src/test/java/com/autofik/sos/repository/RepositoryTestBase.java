@@ -109,6 +109,7 @@ abstract class RepositoryTestBase {
     return em.persistAndFlush(
         SosRequest.builder()
             .problemType(problemType)
+            .requiredSkillTags(new String[] {problemType})
             .status(status)
             .location(point(lat, lng))
             .biddingExpiresAt(LocalDateTime.now().plusMinutes(10))
