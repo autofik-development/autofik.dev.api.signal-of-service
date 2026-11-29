@@ -274,6 +274,9 @@ sos:
     # Lifetime of the cached ETA snapshot. Must outlive refresh-interval-seconds so pings between
     # refreshes always have a snapshot to interpolate against.
     cache-ttl-minutes: ${SOS_ETA_CACHE_TTL_MINUTES}
+    # Lifetime of the per-SOS offer estimate hash (sos:offer-eta:{sosId}), reset on every write.
+    # Keep above offer-estimate-max-age-seconds: older entries are ignored on read anyway.
+    offer-cache-ttl-minutes: ${SOS_OFFER_ETA_CACHE_TTL_MINUTES}
     # Real road distance/time shown to each mechanic in the job offer, before they bid. One
     # Distance Matrix request per fan-out, billed per mechanic (element), and only for mechanics
     # not already given an estimate for that SOS (auto-expand rounds reuse the earlier one).

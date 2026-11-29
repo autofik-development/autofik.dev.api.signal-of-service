@@ -69,6 +69,8 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.redis.core.RedisOperations;
+import org.springframework.data.redis.core.SessionCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.scheduling.TaskScheduler;
@@ -119,6 +121,11 @@ public class SosServiceImpl implements SosService {
   // back-to-back auto-expand windows reuse it.
   @Value("${sos.eta.offer-estimate-max-age-seconds}")
   private int offerEstimateMaxAgeSeconds;
+
+  // Lifetime of the sos:offer-eta hash, reset on every write. Keep it above
+  // offerEstimateMaxAgeSeconds, past which entries are ignored anyway.
+  @Value("${sos.eta.offer-cache-ttl-minutes}")
+  private int offerEtaTtlMinutes;
 
   // A mechanic whose last location ping is older than this is not offered jobs (they have
   // probably closed the app); a mechanic with no recorded ping is kept.
@@ -183,10 +190,9 @@ public class SosServiceImpl implements SosService {
 
   private static final String SOS_COOLDOWN_KEY_PREFIX = "sos:cooldown:";
 
-  // Per-SOS memory of which mechanics already got a (billed) offer estimate. Outlives the bidding
-  // window plus every rebroadcast attempt; bounded so abandoned tickets do not pin the key.
+  // Per-SOS memory of which mechanics already got a (billed) offer estimate; bounded by
+  // offerEtaTtlMinutes so abandoned tickets do not pin the key.
   private static final String OFFER_ETA_KEY_PREFIX = "sos:offer-eta:";
-  private static final Duration OFFER_ETA_TTL = Duration.ofHours(1);
 
   // Google's Distance Matrix limit on origins per request.
   private static final int MAX_MATRIX_ORIGINS = 25;
@@ -361,6 +367,7 @@ public class SosServiceImpl implements SosService {
     SosRequest s = expired.sos();
     UUID sosId = s.getSosId();
     UUID userId = expired.userId();
+    if (!expired.autoExpanded()) clearOfferEstimates(sosId); // EXPIRED is terminal
     if (expired.autoExpanded()) {
       // First, and before anything that can fail: the widened window must always close.
       scheduleBiddingExpiry(s);
@@ -587,6 +594,17 @@ public class SosServiceImpl implements SosService {
     }
 
     return toResponseWithMechanic(sos);
+  }
+
+  // Terminal ticket: nobody will be offered again, so the per-mechanic estimates are dead weight.
+  // Not in routeEtaService.clear(): auto-expand and release call that on a live ticket and must
+  // keep these so the rebroadcast does not pay Google twice. DEL on a missing key is a no-op.
+  private void clearOfferEstimates(UUID sosId) {
+    try {
+      redisTemplate.delete(OFFER_ETA_KEY_PREFIX + sosId);
+    } catch (RuntimeException e) {
+      log.warn("Could not clear offer estimates for SOS {}: {}", sosId, e.getMessage());
+    }
   }
 
   // Runs inside the transaction opened by create(); keep external calls out of it.
@@ -1060,6 +1078,7 @@ public class SosServiceImpl implements SosService {
       }
       sosRequestRepository.save(sos);
       routeEtaService.clear(sos.getSosId()); // COMPLETED — no drive left to count down
+      clearOfferEstimates(sos.getSosId());
 
       UUID mechanicId = history.getProposedBy().getMechanicId();
       SosStatusUpdatedEvent statusEvent =
@@ -1312,6 +1331,7 @@ public class SosServiceImpl implements SosService {
     sos.setStatus(SosStatus.CANCELLED);
     sosRequestRepository.save(sos);
     routeEtaService.clear(sosId); // job is over — drop any countdown still cached
+    clearOfferEstimates(sosId);
 
     // Requests the mechanic made and the customer has not answered end with the ticket. Closing
     // them under this lock is what lets a concurrent approveStatusChange, which re-reads the row
@@ -1404,6 +1424,7 @@ public class SosServiceImpl implements SosService {
     sos.setStatus(SosStatus.CANCELLED);
     sosRequestRepository.save(sos);
     routeEtaService.clear(sosId);
+    clearOfferEstimates(sosId);
     sosStatusHistoryRepository.save(
         SosStatusHistory.builder()
             .sosRequest(sos)
@@ -2013,8 +2034,21 @@ public class SosServiceImpl implements SosService {
                       + e.remainingDurationText()
                       + "	"
                       + now));
-      redisTemplate.opsForHash().putAll(key, entries);
-      redisTemplate.expire(key, OFFER_ETA_TTL);
+      // MULTI/EXEC: the TTL lands with the hash or neither does. expire() runs on every write,
+      // so an existing hash gets its TTL re-applied too.
+      Duration ttl = Duration.ofMinutes(offerEtaTtlMinutes);
+      redisTemplate.execute(
+          new SessionCallback<Object>() {
+            @Override
+            @SuppressWarnings("unchecked")
+            public <K, V> Object execute(RedisOperations<K, V> ops) {
+              RedisOperations<String, String> strOps = (RedisOperations<String, String>) ops;
+              ops.multi();
+              strOps.opsForHash().putAll(key, entries);
+              strOps.expire(key, ttl);
+              return ops.exec();
+            }
+          });
     } catch (Exception e) {
       log.warn("Could not store offer estimates {}: {}", key, e.getMessage());
     }
