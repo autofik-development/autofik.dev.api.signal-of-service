@@ -151,6 +151,19 @@ class MedusaServiceImplTest {
   }
 
   @Test
+  void key_isTrimmedAndUpperCased_likeSkillTags() {
+    body = "{\"service_group\":{\"key\":\"  flat tyre \"}}";
+    assertThat(service().resolveServiceGroup("sg_1").key()).isEqualTo("FLAT TYRE");
+  }
+
+  @Test
+  void blankKey_becomesEntityNotFound() {
+    body = "{\"service_group\":{\"key\":\"  \"}}";
+    assertThatThrownBy(() -> service().resolveServiceGroup("sg_1"))
+        .isInstanceOf(EntityNotFoundException.class);
+  }
+
+  @Test
   void noSkillTags_fallsBackToTheKey() {
     body = "{\"service_group\":{\"key\":\"tow\",\"skill_tags\":[]}}";
     assertThat(service().resolveServiceGroup("sg_1").skillTags()).containsExactly("TOW");

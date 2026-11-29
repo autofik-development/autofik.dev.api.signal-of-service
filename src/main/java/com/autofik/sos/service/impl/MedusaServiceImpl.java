@@ -90,7 +90,10 @@ public class MedusaServiceImpl implements MedusaService {
         throw new EntityNotFoundException("Service group not found: " + serviceGroupId);
       }
 
-      String key = response.serviceGroup().key().toUpperCase();
+      String key = MechanicServiceImpl.normalizeTag(response.serviceGroup().key());
+      if (key == null) {
+        throw new EntityNotFoundException("Service group has no key: " + serviceGroupId);
+      }
       List<MedusaServiceGroupResponse.SkillTag> raw = response.serviceGroup().skillTags();
       String[] tags =
           raw == null
