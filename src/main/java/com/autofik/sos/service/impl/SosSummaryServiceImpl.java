@@ -4,10 +4,10 @@ import com.autofik.sos.domain.entity.BidSos;
 import com.autofik.sos.domain.entity.Mechanic;
 import com.autofik.sos.domain.entity.SosRequest;
 import com.autofik.sos.domain.enums.SosStatus;
-import com.autofik.sos.dto.response.CustomerDashboardResponse;
-import com.autofik.sos.dto.response.CustomerDashboardResponse.RecentSosItem;
-import com.autofik.sos.dto.response.MechanicDashboardResponse;
-import com.autofik.sos.dto.response.MechanicDashboardResponse.RecentJobItem;
+import com.autofik.sos.dto.response.CustomerSosSummaryResponse;
+import com.autofik.sos.dto.response.CustomerSosSummaryResponse.RecentSosItem;
+import com.autofik.sos.dto.response.MechanicSosSummaryResponse;
+import com.autofik.sos.dto.response.MechanicSosSummaryResponse.RecentJobItem;
 import com.autofik.sos.repository.BidSosRepository;
 import com.autofik.sos.repository.MechanicRepository;
 import com.autofik.sos.repository.SosOfferRepository;
@@ -16,7 +16,7 @@ import com.autofik.sos.repository.projection.CustomerRecentSosRow;
 import com.autofik.sos.repository.projection.CustomerRequestStats;
 import com.autofik.sos.repository.projection.MechanicJobStats;
 import com.autofik.sos.repository.projection.OfferStats;
-import com.autofik.sos.service.DashboardService;
+import com.autofik.sos.service.SosSummaryService;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
@@ -33,7 +33,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @Transactional(readOnly = true)
-public class DashboardServiceImpl implements DashboardService {
+public class SosSummaryServiceImpl implements SosSummaryService {
 
   private static final ZoneId CAMBODIA = ZoneId.of("Asia/Phnom_Penh");
   private static final BigDecimal ZERO_MONEY = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
@@ -54,7 +54,7 @@ public class DashboardServiceImpl implements DashboardService {
   private final Clock clock;
 
   @Autowired
-  public DashboardServiceImpl(
+  public SosSummaryServiceImpl(
       MechanicRepository mechanicRepository,
       BidSosRepository bidSosRepository,
       SosRequestRepository sosRequestRepository,
@@ -67,7 +67,7 @@ public class DashboardServiceImpl implements DashboardService {
         Clock.system(CAMBODIA));
   }
 
-  public DashboardServiceImpl(
+  public SosSummaryServiceImpl(
       MechanicRepository mechanicRepository,
       BidSosRepository bidSosRepository,
       SosRequestRepository sosRequestRepository,
@@ -81,7 +81,7 @@ public class DashboardServiceImpl implements DashboardService {
   }
 
   @Override
-  public MechanicDashboardResponse getMechanicDashboard(UUID mechanicId, int recentLimit) {
+  public MechanicSosSummaryResponse getMechanicSummary(UUID mechanicId, int recentLimit) {
     Optional<Mechanic> mechanicOpt = mechanicRepository.findById(mechanicId);
 
     LocalDate today = LocalDate.now(clock);
@@ -113,7 +113,7 @@ public class DashboardServiceImpl implements DashboardService {
           bidSosRepository
               .findRecentCompletedJobs(mechanicId, PageRequest.of(0, recentLimit))
               .stream()
-              .map(DashboardServiceImpl::toRecentJobItem)
+              .map(SosSummaryServiceImpl::toRecentJobItem)
               .toList();
     }
 
@@ -131,7 +131,7 @@ public class DashboardServiceImpl implements DashboardService {
     long totalOffers = count(offerStats == null ? null : offerStats.totalOffers());
     long respondedOffers = count(offerStats == null ? null : offerStats.respondedOffers());
 
-    return new MechanicDashboardResponse(
+    return new MechanicSosSummaryResponse(
         mechanicId,
         availableStatus,
         todayEarnings,
@@ -149,7 +149,7 @@ public class DashboardServiceImpl implements DashboardService {
   }
 
   @Override
-  public CustomerDashboardResponse getCustomerDashboard(UUID userId, int recentLimit) {
+  public CustomerSosSummaryResponse getCustomerSummary(UUID userId, int recentLimit) {
     LocalDateTime monthStart = LocalDate.now(clock).withDayOfMonth(1).atStartOfDay();
     CustomerRequestStats stats = sosRequestRepository.aggregateCustomerStats(userId, monthStart);
 
@@ -161,10 +161,10 @@ public class DashboardServiceImpl implements DashboardService {
 
     List<RecentSosItem> recentRequests =
         sosRequestRepository.findRecentByUser(userId, PageRequest.of(0, recentLimit)).stream()
-            .map(DashboardServiceImpl::toRecentSosItem)
+            .map(SosSummaryServiceImpl::toRecentSosItem)
             .toList();
 
-    return new CustomerDashboardResponse(
+    return new CustomerSosSummaryResponse(
         userId,
         count(stats == null ? null : stats.totalRequests()),
         count(stats == null ? null : stats.completedRequests()),

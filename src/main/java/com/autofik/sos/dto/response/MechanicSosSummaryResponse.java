@@ -7,7 +7,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
-public record MechanicDashboardResponse(
+public record MechanicSosSummaryResponse(
     UUID mechanicId,
     Boolean availableStatus,
     BigDecimal todayEarnings,

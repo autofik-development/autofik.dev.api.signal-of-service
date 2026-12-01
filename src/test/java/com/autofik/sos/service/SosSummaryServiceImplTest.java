@@ -11,8 +11,8 @@ import com.autofik.sos.domain.entity.BidSos;
 import com.autofik.sos.domain.entity.Mechanic;
 import com.autofik.sos.domain.entity.SosRequest;
 import com.autofik.sos.domain.enums.SosStatus;
-import com.autofik.sos.dto.response.CustomerDashboardResponse;
-import com.autofik.sos.dto.response.MechanicDashboardResponse;
+import com.autofik.sos.dto.response.CustomerSosSummaryResponse;
+import com.autofik.sos.dto.response.MechanicSosSummaryResponse;
 import com.autofik.sos.repository.BidSosRepository;
 import com.autofik.sos.repository.MechanicRepository;
 import com.autofik.sos.repository.SosOfferRepository;
@@ -21,7 +21,7 @@ import com.autofik.sos.repository.projection.CustomerRecentSosRow;
 import com.autofik.sos.repository.projection.CustomerRequestStats;
 import com.autofik.sos.repository.projection.MechanicJobStats;
 import com.autofik.sos.repository.projection.OfferStats;
-import com.autofik.sos.service.impl.DashboardServiceImpl;
+import com.autofik.sos.service.impl.SosSummaryServiceImpl;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
@@ -33,7 +33,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.PageRequest;
 
-class DashboardServiceImplTest {
+class SosSummaryServiceImplTest {
 
   private static final ZoneId CAMBODIA = ZoneId.of("Asia/Phnom_Penh");
   // 2026-12-01T10:30:00+07:00
@@ -45,8 +45,8 @@ class DashboardServiceImplTest {
   private final SosRequestRepository sosRequestRepository = mock(SosRequestRepository.class);
   private final SosOfferRepository sosOfferRepository = mock(SosOfferRepository.class);
 
-  private final DashboardServiceImpl service =
-      new DashboardServiceImpl(
+  private final SosSummaryServiceImpl service =
+      new SosSummaryServiceImpl(
           mechanicRepository,
           bidSosRepository,
           sosRequestRepository,
@@ -57,7 +57,7 @@ class DashboardServiceImplTest {
   private final UUID userId = UUID.randomUUID();
 
   @Test
-  void mechanicDashboard_returnsFullSosSnapshot() {
+  void mechanicSummary_returnsFullSosSnapshot() {
     Mechanic mechanic =
         Mechanic.builder()
             .mechanicId(mechanicId)
@@ -134,7 +134,7 @@ class DashboardServiceImplTest {
     when(bidSosRepository.findRecentCompletedJobs(mechanicId, PageRequest.of(0, 5)))
         .thenReturn(List.of(recentBid1, recentBid2));
 
-    MechanicDashboardResponse res = service.getMechanicDashboard(mechanicId, 5);
+    MechanicSosSummaryResponse res = service.getMechanicSummary(mechanicId, 5);
 
     assertThat(res.mechanicId()).isEqualTo(mechanicId);
     assertThat(res.availableStatus()).isTrue();
@@ -156,7 +156,7 @@ class DashboardServiceImplTest {
   }
 
   @Test
-  void mechanicDashboard_handlesZeroBaselinesAndEmptyOffers() {
+  void mechanicSummary_handlesZeroBaselinesAndEmptyOffers() {
     Mechanic mechanic =
         Mechanic.builder()
             .mechanicId(mechanicId)
@@ -173,31 +173,31 @@ class DashboardServiceImplTest {
         .thenReturn(List.of());
     when(bidSosRepository.findRecentCompletedJobs(eq(mechanicId), any())).thenReturn(List.of());
 
-    MechanicDashboardResponse first = service.getMechanicDashboard(mechanicId, 5);
+    MechanicSosSummaryResponse first = service.getMechanicSummary(mechanicId, 5);
     assertThat(first.earningsChangePercent()).isNull();
     assertThat(first.yesterdayEarnings()).isEqualByComparingTo("0.00");
     assertThat(first.acceptanceRate()).isNull();
 
     when(bidSosRepository.aggregateCompletedJobs(eq(mechanicId), any(), any(), any()))
         .thenReturn(new MechanicJobStats(null, null, null, 0L, 0L));
-    MechanicDashboardResponse bothZero = service.getMechanicDashboard(mechanicId, 5);
+    MechanicSosSummaryResponse bothZero = service.getMechanicSummary(mechanicId, 5);
     assertThat(bothZero.earningsChangePercent()).isEqualByComparingTo("0.0");
 
     when(bidSosRepository.aggregateCompletedJobs(eq(mechanicId), any(), any(), any()))
         .thenReturn(
             new MechanicJobStats(
                 new BigDecimal("10.00"), new BigDecimal("20.00"), new BigDecimal("30.00"), 1L, 2L));
-    MechanicDashboardResponse negative = service.getMechanicDashboard(mechanicId, 5);
+    MechanicSosSummaryResponse negative = service.getMechanicSummary(mechanicId, 5);
     assertThat(negative.earningsChangePercent()).isEqualByComparingTo("-50.0");
   }
 
   @Test
-  void mechanicDashboard_newSsoMechanicWithNoLocalRowReturnsZeroed200Stats() {
+  void mechanicSummary_newSsoMechanicWithNoLocalRowReturnsZeroed200Stats() {
     when(mechanicRepository.findById(mechanicId)).thenReturn(Optional.empty());
     when(sosOfferRepository.aggregateOfferStats(eq(mechanicId), any()))
         .thenReturn(new OfferStats(0L, 0L));
 
-    MechanicDashboardResponse res = service.getMechanicDashboard(mechanicId, 5);
+    MechanicSosSummaryResponse res = service.getMechanicSummary(mechanicId, 5);
 
     assertThat(res.mechanicId()).isEqualTo(mechanicId);
     assertThat(res.availableStatus()).isFalse();
@@ -215,7 +215,7 @@ class DashboardServiceImplTest {
   }
 
   @Test
-  void customerDashboard_returnsRollupActiveSosAndRecentItems() {
+  void customerSummary_returnsRollupActiveSosAndRecentItems() {
     LocalDateTime monthStart = LocalDateTime.of(2026, 12, 1, 0, 0);
     when(sosRequestRepository.aggregateCustomerStats(userId, monthStart))
         .thenReturn(
@@ -259,7 +259,7 @@ class DashboardServiceImplTest {
                     null,
                     updated2)));
 
-    CustomerDashboardResponse res = service.getCustomerDashboard(userId, 5);
+    CustomerSosSummaryResponse res = service.getCustomerSummary(userId, 5);
 
     assertThat(res.userId()).isEqualTo(userId);
     assertThat(res.totalRequests()).isEqualTo(7L);
@@ -279,14 +279,14 @@ class DashboardServiceImplTest {
   }
 
   @Test
-  void customerDashboard_newSsoCustomerWithNoRequestsReturnsZeroed200Stats() {
+  void customerSummary_newSsoCustomerWithNoRequestsReturnsZeroed200Stats() {
     when(sosRequestRepository.aggregateCustomerStats(eq(userId), any())).thenReturn(null);
     when(sosRequestRepository.findFirstByUserUserIdAndStatusInOrderByCreatedAtDesc(
             eq(userId), any()))
         .thenReturn(Optional.empty());
     when(sosRequestRepository.findRecentByUser(eq(userId), any())).thenReturn(List.of());
 
-    CustomerDashboardResponse res = service.getCustomerDashboard(userId, 5);
+    CustomerSosSummaryResponse res = service.getCustomerSummary(userId, 5);
 
     assertThat(res.userId()).isEqualTo(userId);
     assertThat(res.totalRequests()).isZero();

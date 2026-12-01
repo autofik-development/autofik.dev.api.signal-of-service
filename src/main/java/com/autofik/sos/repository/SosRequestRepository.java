@@ -153,7 +153,7 @@ public interface SosRequestRepository extends JpaRepository<SosRequest, UUID> {
       @Param("limit") int limit);
 
   /**
-   * Single-pass request counts and spend rollup for the customer dashboard.
+   * Single-pass request counts and spend rollup for the customer summary.
    * uq_bid_one_accepted_per_sos guarantees at most one ACCEPTED bid per ticket, so the LEFT JOIN
    * never multiplies rows.
    */
@@ -180,7 +180,7 @@ public interface SosRequestRepository extends JpaRepository<SosRequest, UUID> {
   Optional<SosRequest> findFirstByUserUserIdAndStatusInOrderByCreatedAtDesc(
       UUID userId, Collection<SosStatus> statuses);
 
-  /** Most recent SOS requests for the customer dashboard with accepted bid and mechanic id. */
+  /** Most recent SOS requests for the customer summary with accepted bid and mechanic id. */
   @Query(
       """
       SELECT new com.autofik.sos.repository.projection.CustomerRecentSosRow(

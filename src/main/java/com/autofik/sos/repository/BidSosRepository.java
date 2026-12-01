@@ -164,7 +164,7 @@ public interface BidSosRepository extends JpaRepository<BidSos, UUID> {
   void deleteBySosRequestSosIdAndStatus(UUID sosId, BidStatus status);
 
   /**
-   * Single-pass earnings and completed-job rollup for the mechanic dashboard. Uses {@code
+   * Single-pass earnings and completed-job rollup for the mechanic summary. Uses {@code
    * jobCompletedAt} with {@code updatedAt} fallback for legacy completed rows.
    */
   @Query(
@@ -194,7 +194,7 @@ public interface BidSosRepository extends JpaRepository<BidSos, UUID> {
       @Param("tomorrowStart") LocalDateTime tomorrowStart,
       @Param("yesterdayStart") LocalDateTime yesterdayStart);
 
-  /** Most recently completed jobs for the mechanic dashboard (SosRequest fetched in one join). */
+  /** Most recently completed jobs for the mechanic summary (SosRequest fetched in one join). */
   @Query(
       """
       SELECT b FROM BidSos b
@@ -206,7 +206,7 @@ public interface BidSosRepository extends JpaRepository<BidSos, UUID> {
       """)
   List<BidSos> findRecentCompletedJobs(@Param("mechanicId") UUID mechanicId, Pageable pageable);
 
-  /** Active jobs with SosRequest fetched so dashboard status lookup costs one query. */
+  /** Active jobs with SosRequest fetched so summary status lookup costs one query. */
   @Query(
       """
       SELECT b FROM BidSos b
