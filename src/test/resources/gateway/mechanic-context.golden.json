@@ -1,0 +1,25 @@
+{
+  "mechanic": {
+    "uuid": "7b2e9d40-1c3a-4f5e-8d6b-0a9c8e7f6d52",
+    "mechanicId": "12345678",
+    "role": "MECHANIC",
+    "otpVerify": true,
+    "profileVerify": true,
+    "tokenStatus": "success",
+    "isLogout": false,
+    "phoneNumber": "+855123456789",
+    "mechanicType": "freelance",
+    "status": "offline",
+    "profile": {
+      "fullName": "Jane Doe",
+      "email": "jane@example.com",
+      "profileImage": "https://example.com/profile.jpg",
+      "dob": "1995-06-15"
+    },
+    "skillService": {
+      "skillTag": ["engine-repair"],
+      "serviceRadiusKm": 20
+    },
+    "avgRate": 4.8
+  }
+}
