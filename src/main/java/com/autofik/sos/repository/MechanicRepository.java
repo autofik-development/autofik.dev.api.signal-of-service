@@ -241,6 +241,11 @@ public interface MechanicRepository extends JpaRepository<Mechanic, UUID> {
   @Query("SELECT m FROM Mechanic m WHERE m.mechanicId IN :ids")
   List<Mechanic> findAllWithRateById(@Param("ids") List<UUID> ids);
 
+  /** Loads one mechanic with its rating joined in, avoiding the inverse @OneToOne N+1 SELECT. */
+  @EntityGraph(attributePaths = "rate")
+  @Query("SELECT m FROM Mechanic m WHERE m.mechanicId = :mechanicId")
+  Optional<Mechanic> findWithRateById(@Param("mechanicId") UUID mechanicId);
+
   /** Saves billing's plan for this account. Returns the rows changed: 0 means no such row. */
   @Transactional
   @Modifying

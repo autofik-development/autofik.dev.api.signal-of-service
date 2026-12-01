@@ -2,7 +2,10 @@ package com.autofik.sos.repository;
 
 import com.autofik.sos.domain.entity.SosRequest;
 import com.autofik.sos.domain.enums.SosStatus;
+import com.autofik.sos.repository.projection.CustomerRecentSosRow;
+import com.autofik.sos.repository.projection.CustomerRequestStats;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -148,4 +151,55 @@ public interface SosRequestRepository extends JpaRepository<SosRequest, UUID> {
       @Param("mechanicId") UUID mechanicId,
       @Param("now") LocalDateTime now,
       @Param("limit") int limit);
+
+  /**
+   * Single-pass request counts and spend rollup for the customer dashboard.
+   * uq_bid_one_accepted_per_sos guarantees at most one ACCEPTED bid per ticket, so the LEFT JOIN
+   * never multiplies rows.
+   */
+  @Query(
+      """
+      SELECT new com.autofik.sos.repository.projection.CustomerRequestStats(
+        COUNT(s),
+        COUNT(CASE WHEN s.status = com.autofik.sos.domain.enums.SosStatus.COMPLETED THEN 1 END),
+        COUNT(CASE WHEN s.status = com.autofik.sos.domain.enums.SosStatus.CANCELLED THEN 1 END),
+        COUNT(CASE WHEN s.status = com.autofik.sos.domain.enums.SosStatus.EXPIRED THEN 1 END),
+        SUM(CASE WHEN s.status = com.autofik.sos.domain.enums.SosStatus.COMPLETED THEN b.price END),
+        SUM(CASE WHEN s.status = com.autofik.sos.domain.enums.SosStatus.COMPLETED
+                  AND COALESCE(s.jobCompletedAt, s.updatedAt) >= :monthStart
+                 THEN b.price END)
+      )
+      FROM SosRequest s
+      LEFT JOIN BidSos b
+        ON b.sosRequest = s AND b.status = com.autofik.sos.domain.enums.BidStatus.ACCEPTED
+      WHERE s.user.userId = :userId
+      """)
+  CustomerRequestStats aggregateCustomerStats(
+      @Param("userId") UUID userId, @Param("monthStart") LocalDateTime monthStart);
+
+  Optional<SosRequest> findFirstByUserUserIdAndStatusInOrderByCreatedAtDesc(
+      UUID userId, Collection<SosStatus> statuses);
+
+  /** Most recent SOS requests for the customer dashboard with accepted bid and mechanic id. */
+  @Query(
+      """
+      SELECT new com.autofik.sos.repository.projection.CustomerRecentSosRow(
+        s.sosId,
+        s.problemType,
+        s.locationAddress,
+        s.status,
+        b.price,
+        m.mechanicId,
+        s.createdAt,
+        s.jobCompletedAt,
+        s.updatedAt
+      )
+      FROM SosRequest s
+      LEFT JOIN BidSos b
+        ON b.sosRequest = s AND b.status = com.autofik.sos.domain.enums.BidStatus.ACCEPTED
+      LEFT JOIN b.mechanic m
+      WHERE s.user.userId = :userId
+      ORDER BY s.createdAt DESC
+      """)
+  List<CustomerRecentSosRow> findRecentByUser(@Param("userId") UUID userId, Pageable pageable);
 }

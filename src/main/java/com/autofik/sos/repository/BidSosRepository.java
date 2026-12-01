@@ -3,6 +3,8 @@ package com.autofik.sos.repository;
 import com.autofik.sos.domain.entity.BidSos;
 import com.autofik.sos.domain.enums.BidStatus;
 import com.autofik.sos.domain.enums.SosStatus;
+import com.autofik.sos.repository.projection.MechanicJobStats;
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -160,4 +162,62 @@ public interface BidSosRepository extends JpaRepository<BidSos, UUID> {
 
   /** Drops every bid on the SOS in the given status; the caller must be in a transaction. */
   void deleteBySosRequestSosIdAndStatus(UUID sosId, BidStatus status);
+
+  /**
+   * Single-pass earnings and completed-job rollup for the mechanic dashboard. Uses {@code
+   * jobCompletedAt} with {@code updatedAt} fallback for legacy completed rows.
+   */
+  @Query(
+      """
+      SELECT new com.autofik.sos.repository.projection.MechanicJobStats(
+        SUM(CASE WHEN COALESCE(s.jobCompletedAt, s.updatedAt) >= :todayStart
+                  AND COALESCE(s.jobCompletedAt, s.updatedAt) < :tomorrowStart
+                 THEN b.price END),
+        SUM(CASE WHEN COALESCE(s.jobCompletedAt, s.updatedAt) >= :yesterdayStart
+                  AND COALESCE(s.jobCompletedAt, s.updatedAt) < :todayStart
+                 THEN b.price END),
+        SUM(b.price),
+        COUNT(CASE WHEN COALESCE(s.jobCompletedAt, s.updatedAt) >= :todayStart
+                    AND COALESCE(s.jobCompletedAt, s.updatedAt) < :tomorrowStart
+                   THEN 1 END),
+        COUNT(b)
+      )
+      FROM BidSos b
+      JOIN b.sosRequest s
+      WHERE b.mechanic.mechanicId = :mechanicId
+        AND b.status = com.autofik.sos.domain.enums.BidStatus.ACCEPTED
+        AND s.status = com.autofik.sos.domain.enums.SosStatus.COMPLETED
+      """)
+  MechanicJobStats aggregateCompletedJobs(
+      @Param("mechanicId") UUID mechanicId,
+      @Param("todayStart") LocalDateTime todayStart,
+      @Param("tomorrowStart") LocalDateTime tomorrowStart,
+      @Param("yesterdayStart") LocalDateTime yesterdayStart);
+
+  /** Most recently completed jobs for the mechanic dashboard (SosRequest fetched in one join). */
+  @Query(
+      """
+      SELECT b FROM BidSos b
+      JOIN FETCH b.sosRequest s
+      WHERE b.mechanic.mechanicId = :mechanicId
+        AND b.status = com.autofik.sos.domain.enums.BidStatus.ACCEPTED
+        AND s.status = com.autofik.sos.domain.enums.SosStatus.COMPLETED
+      ORDER BY COALESCE(s.jobCompletedAt, s.updatedAt) DESC
+      """)
+  List<BidSos> findRecentCompletedJobs(@Param("mechanicId") UUID mechanicId, Pageable pageable);
+
+  /** Active jobs with SosRequest fetched so dashboard status lookup costs one query. */
+  @Query(
+      """
+      SELECT b FROM BidSos b
+      JOIN FETCH b.sosRequest s
+      WHERE b.mechanic.mechanicId = :mechanicId
+        AND b.status = com.autofik.sos.domain.enums.BidStatus.ACCEPTED
+        AND s.status IN :sosStatuses
+      ORDER BY b.respondedAt DESC
+      """)
+  List<BidSos> findActiveJobsWithSos(
+      @Param("mechanicId") UUID mechanicId,
+      @Param("sosStatuses") Collection<SosStatus> sosStatuses,
+      Pageable pageable);
 }
