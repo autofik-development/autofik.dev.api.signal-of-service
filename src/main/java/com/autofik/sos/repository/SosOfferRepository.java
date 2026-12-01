@@ -1,6 +1,8 @@
 package com.autofik.sos.repository;
 
 import com.autofik.sos.domain.entity.SosOffer;
+import com.autofik.sos.repository.projection.OfferStats;
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -42,4 +44,25 @@ public interface SosOfferRepository extends JpaRepository<SosOffer, UUID> {
   default void recordOffered(UUID sosId, Collection<UUID> mechanicIds) {
     recordOffered(sosId, mechanicIds.toArray(UUID[]::new));
   }
+
+  /**
+   * Offer acceptance rollup for the mechanic dashboard. Counts offers the mechanic bid on plus
+   * closed/expired offers they ignored; currently-open unbid offers are excluded so live tenders do
+   * not depress the rate before the mechanic has a chance to answer.
+   */
+  @Query(
+      """
+      SELECT new com.autofik.sos.repository.projection.OfferStats(
+        COUNT(o),
+        COUNT(o.bidAt)
+      )
+      FROM SosOffer o
+      JOIN SosRequest s ON s.sosId = o.sosId
+      WHERE o.mechanicId = :mechanicId
+        AND (o.bidAt IS NOT NULL
+             OR s.status <> com.autofik.sos.domain.enums.SosStatus.PENDING
+             OR s.biddingExpiresAt <= :now)
+      """)
+  OfferStats aggregateOfferStats(
+      @Param("mechanicId") UUID mechanicId, @Param("now") LocalDateTime now);
 }
