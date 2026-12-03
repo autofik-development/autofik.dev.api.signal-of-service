@@ -22,7 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 
-class DashboardRepositoryTest extends RepositoryTestBase {
+class SosSummaryRepositoryTest extends RepositoryTestBase {
 
   @Autowired MechanicRepository mechanicRepository;
   @Autowired BidSosRepository bidSosRepository;

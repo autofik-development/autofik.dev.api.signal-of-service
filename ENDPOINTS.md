@@ -11,7 +11,8 @@ Base path `/api/v1`.
 | Method | Path | Who | Params / body | Success |
 |---|---|---|---|---|
 | POST | `/sos` | customer | `CreateSosRequest` | 201 |
-| GET | `/sos/dashboard` | customer | `?recentLimit=` (1–20, default 5) | 200 `CustomerDashboardResponse` |
+| GET | `/sos/summary/customer` | customer | `?recentLimit=` (1–20, default 5) | 200 `CustomerSosSummaryResponse` |
+| GET | `/sos/summary/mechanic` | mechanic | `?recentLimit=` (1–20, default 5) | 200 `MechanicSosSummaryResponse` |
 | GET | `/sos` | any | `?status=&page=&size=&sort=` (`size` max 100; an unknown `sort` property is a 400) | 200 page |
 | GET | `/sos/{sosId}` | any (owner, bidder, eligible mechanic) | | 200 |
 | GET | `/sos/{sosId}/history` | any (owner, assigned mechanic) | | 200 |
@@ -43,7 +44,6 @@ Base path `/api/v1`.
 ### Mechanics
 | Method | Path | Who | Params / body | Success |
 |---|---|---|---|---|
-| GET | `/mechanics/dashboard` | mechanic | `?recentLimit=` (1–20, default 5) | 200 `MechanicDashboardResponse` |
 | GET | `/mechanics/{mechanicId}` | any | | 200 `MechanicSummaryResponse`, no contact fields, no position |
 | GET | `/mechanics/available` | customer | `?lat=&lng=&problemType=&radiusKm=` (radius 5–20, default 15) | 200 `MechanicSummaryResponse[]`, positions snapped to ~1 km |
 | GET | `/mechanics/{mechanicId}/skills` | any | | 200 |

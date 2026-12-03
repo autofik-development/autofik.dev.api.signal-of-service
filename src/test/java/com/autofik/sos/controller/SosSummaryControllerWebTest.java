@@ -8,8 +8,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.autofik.sos.config.SecurityConfig;
 import com.autofik.sos.config.WebConfig;
-import com.autofik.sos.dto.response.CustomerDashboardResponse;
-import com.autofik.sos.dto.response.MechanicDashboardResponse;
+import com.autofik.sos.dto.response.CustomerSosSummaryResponse;
+import com.autofik.sos.dto.response.MechanicSosSummaryResponse;
 import com.autofik.sos.exception.GlobalExceptionHandler;
 import com.autofik.sos.middleware.AuthMiddleware;
 import com.autofik.sos.security.AuthErrorResponder;
@@ -17,9 +17,9 @@ import com.autofik.sos.security.AuthMechanicArgumentResolver;
 import com.autofik.sos.security.AuthUserArgumentResolver;
 import com.autofik.sos.security.GatewayIdentityFilter;
 import com.autofik.sos.security.MicroserviceTokenSdk;
-import com.autofik.sos.service.DashboardService;
 import com.autofik.sos.service.MechanicService;
 import com.autofik.sos.service.SosService;
+import com.autofik.sos.service.SosSummaryService;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
@@ -31,7 +31,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(
-    controllers = {DashboardController.class, MechanicController.class, SosController.class})
+    controllers = {SosSummaryController.class, MechanicController.class, SosController.class})
 @Import({
   WebConfig.class,
   SecurityConfig.class,
@@ -43,19 +43,19 @@ import org.springframework.test.web.servlet.MockMvc;
   MicroserviceTokenSdk.class,
   GatewayIdentityFilter.class
 })
-class DashboardControllerWebTest {
+class SosSummaryControllerWebTest {
 
   @Autowired private MockMvc mockMvc;
 
-  @MockitoBean private DashboardService dashboardService;
+  @MockitoBean private SosSummaryService sosSummaryService;
   @MockitoBean private MechanicService mechanicService;
   @MockitoBean private SosService sosService;
 
   @Test
-  void mechanicDashboard_allowsMechanicAndExcludesOtherServiceFields() throws Exception {
+  void mechanicSummary_allowsMechanicAndExcludesOtherServiceFields() throws Exception {
     UUID mechanicId = UUID.randomUUID();
-    MechanicDashboardResponse body =
-        new MechanicDashboardResponse(
+    MechanicSosSummaryResponse body =
+        new MechanicSosSummaryResponse(
             mechanicId,
             true,
             new BigDecimal("48.50"),
@@ -70,12 +70,12 @@ class DashboardControllerWebTest {
             null,
             null,
             List.of());
-    when(dashboardService.getMechanicDashboard(mechanicId, 5)).thenReturn(body);
+    when(sosSummaryService.getMechanicSummary(mechanicId, 5)).thenReturn(body);
 
     String mechHeader = "{\"mechanic\":{\"uuid\":\"" + mechanicId + "\",\"role\":\"MECHANIC\"}}";
 
     mockMvc
-        .perform(get("/api/v1/mechanics/dashboard").header("mechanic-context", mechHeader))
+        .perform(get("/api/v1/sos/summary/mechanic").header("mechanic-context", mechHeader))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.mechanicId").value(mechanicId.toString()))
         .andExpect(jsonPath("$.todayEarnings").value(48.50))
@@ -86,14 +86,14 @@ class DashboardControllerWebTest {
         .andExpect(jsonPath("$.fullName").doesNotExist())
         .andExpect(jsonPath("$.profileImage").doesNotExist());
 
-    verify(dashboardService).getMechanicDashboard(mechanicId, 5);
+    verify(sosSummaryService).getMechanicSummary(mechanicId, 5);
   }
 
   @Test
-  void customerDashboard_allowsUserAndExcludesOtherServiceFields() throws Exception {
+  void customerSummary_allowsUserAndExcludesOtherServiceFields() throws Exception {
     UUID userId = UUID.randomUUID();
-    CustomerDashboardResponse body =
-        new CustomerDashboardResponse(
+    CustomerSosSummaryResponse body =
+        new CustomerSosSummaryResponse(
             userId,
             3L,
             2L,
@@ -104,13 +104,13 @@ class DashboardControllerWebTest {
             null,
             null,
             List.of());
-    when(dashboardService.getCustomerDashboard(userId, 10)).thenReturn(body);
+    when(sosSummaryService.getCustomerSummary(userId, 10)).thenReturn(body);
 
     String userHeader = "{\"user\":{\"uuid\":\"" + userId + "\",\"role\":\"USER\"}}";
 
     mockMvc
         .perform(
-            get("/api/v1/sos/dashboard")
+            get("/api/v1/sos/summary/customer")
                 .param("recentLimit", "10")
                 .header("user-context", userHeader))
         .andExpect(status().isOk())
@@ -120,7 +120,7 @@ class DashboardControllerWebTest {
         .andExpect(jsonPath("$.name").doesNotExist())
         .andExpect(jsonPath("$.profileImage").doesNotExist());
 
-    verify(dashboardService).getCustomerDashboard(userId, 10);
+    verify(sosSummaryService).getCustomerSummary(userId, 10);
   }
 
   @Test
@@ -129,14 +129,14 @@ class DashboardControllerWebTest {
     String mechHeader =
         "{\"mechanic\":{\"uuid\":\"" + UUID.randomUUID() + "\",\"role\":\"MECHANIC\"}}";
 
-    mockMvc.perform(get("/api/v1/mechanics/dashboard")).andExpect(status().isUnauthorized());
-    mockMvc.perform(get("/api/v1/sos/dashboard")).andExpect(status().isUnauthorized());
+    mockMvc.perform(get("/api/v1/sos/summary/mechanic")).andExpect(status().isUnauthorized());
+    mockMvc.perform(get("/api/v1/sos/summary/customer")).andExpect(status().isUnauthorized());
 
     mockMvc
-        .perform(get("/api/v1/mechanics/dashboard").header("user-context", userHeader))
+        .perform(get("/api/v1/sos/summary/mechanic").header("user-context", userHeader))
         .andExpect(status().isForbidden());
     mockMvc
-        .perform(get("/api/v1/sos/dashboard").header("mechanic-context", mechHeader))
+        .perform(get("/api/v1/sos/summary/customer").header("mechanic-context", mechHeader))
         .andExpect(status().isForbidden());
   }
 
@@ -148,7 +148,7 @@ class DashboardControllerWebTest {
 
     mockMvc
         .perform(
-            get("/api/v1/mechanics/dashboard")
+            get("/api/v1/sos/summary/mechanic")
                 .param("recentLimit", "0")
                 .header("mechanic-context", mechHeader))
         .andExpect(status().isBadRequest())
@@ -156,7 +156,7 @@ class DashboardControllerWebTest {
 
     mockMvc
         .perform(
-            get("/api/v1/sos/dashboard")
+            get("/api/v1/sos/summary/customer")
                 .param("recentLimit", "21")
                 .header("user-context", userHeader))
         .andExpect(status().isBadRequest())

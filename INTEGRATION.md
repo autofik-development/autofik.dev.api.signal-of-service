@@ -10,15 +10,17 @@ The service does **not** validate tokens. The internal gateway verifies the call
 
 | Header | Sent for | Shape |
 |---|---|---|
-| `user-context` | the customer app | `{"user":{"uuid":"<uuid>","role":"USER","deviceId":"…","otpVerify":true,"profileVerify":true,"tokenStatus":"active","isLogout":false}}` |
-| `mechanic-context` | the mechanic app | `{"mechanic":{"uuid":"<uuid>","role":"MECHANIC","deviceId":"…","otpVerify":true,"profileVerify":true,"tokenStatus":"active","isLogout":false}}` |
+| `user-context` | the customer app | `{"user":{"uuid":"<uuid>","role":"USER","otpVerify":true,"profileVerify":true,"tokenStatus":"success","isLogout":false}}` |
+| `mechanic-context` | the mechanic app | `{"mechanic":{"uuid":"<uuid>","role":"MECHANIC","otpVerify":true,"profileVerify":true,"tokenStatus":"success","isLogout":false}}` |
 | `service-code` | every call through the gateway | `autofik-costumer` / `autofik-mechanic`. The gateway requires it from the app (2026-10-22) and passes it on; SOS only logs it |
 | `x-forwarded-for`, `user-agent` | optional | logs only |
 
 Rules (`MicroserviceTokenSdk`, `CallerRole`):
 - **`X-User-Id` / `X-Mechanic-Id` are ignored.** Sending only those gives 401.
-- Unknown JSON fields are ignored, so the gateway can add fields.
-- `user-context` may also carry the driver's SSO profile: `phoneNumber`, `profile.username`, and `vehicles[]` (`id`, `carBrand`, `carModel`, `carModelYear`, `fuelType`, `licensePlate`). Bounds: name 100, phone 20, vehicle id 64, other vehicle fields 50, at most 20 vehicles; a value over its bound is skipped, never a reason to refuse the request.
+- `deviceId` is optional and may be omitted by the gateway. Unknown JSON fields (`userId`, `userStatus`, `mechanicId`, `status`, `profile.gender`, `profile.dob`, `vehicles[].isActive`, etc.) are ignored so the gateway can add fields.
+- **`uuid` is the caller principal and body-match key**, not the short `userId` / `mechanicId`.
+- `user-context` may also carry the driver's SSO profile: `phoneNumber`, `profile.username`, `profile.profileImage` (https URL), and `vehicles[]` (`id`, `carBrand`, `carModel`, `carModelYear`, `fuelType`, `licensePlate`, `image`). Bounds: name 100, phone 20, image URL 500, vehicle id 64, other vehicle fields 50, at most 20 vehicles; a value over its bound is skipped, never a reason to refuse the request.
+- `mechanic-context` may also carry the mechanic's SSO profile (`profile.fullName`, `profile.email`, `profile.profileImage`, `phoneNumber`, `mechanicType`, `skillService.skillTag`, `skillService.serviceRadiusKm`, numeric or string `avgRate`); `{"data":{"mechanic":{...}}}` is also accepted.
 - Roles: `USER`, `CUSTOM`, `CUSTOMER` are a driver; `MECHANIC`, `GARAGE` are a mechanic. Any other role gives 403. A `mechanic-context` that names a driver role gives 403.
 - `otpVerify`, `profileVerify`, `isLogout` and `tokenStatus` are **not checked by SOS**. The internal gateway verifies the token and refuses an unverified, logged-out or expired caller before forwarding, so SOS does not repeat it. Sending them is fine; they are ignored.
 - Both headers present with different uuids gives 401 "Conflicting identity".

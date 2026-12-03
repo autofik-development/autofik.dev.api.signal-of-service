@@ -1,0 +1,31 @@
+{
+  "user": {
+    "uuid": "3f6c1a2e-8b4d-4c1e-9a7f-2d5e6b8c9a01",
+    "userId": "12345678",
+    "role": "USER",
+    "otpVerify": true,
+    "profileVerify": true,
+    "tokenStatus": "success",
+    "isLogout": false,
+    "phoneNumber": "+855123456789",
+    "userStatus": "pending",
+    "profile": {
+      "username": "jane_doe",
+      "gender": "male",
+      "dob": "1995-06-15",
+      "profileImage": "https://example.com/profile.jpg"
+    },
+    "vehicles": [
+      {
+        "id": "vehicle-id",
+        "carBrand": "Toyota",
+        "carModel": "Camry",
+        "carModelYear": "2022",
+        "fuelType": "petrol",
+        "licensePlate": "1A 2345",
+        "image": "https://example.com/vehicle.jpg",
+        "isActive": true
+      }
+    ]
+  }
+}

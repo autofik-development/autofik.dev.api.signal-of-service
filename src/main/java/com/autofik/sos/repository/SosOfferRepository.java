@@ -46,7 +46,7 @@ public interface SosOfferRepository extends JpaRepository<SosOffer, UUID> {
   }
 
   /**
-   * Offer acceptance rollup for the mechanic dashboard. Counts offers the mechanic bid on plus
+   * Offer acceptance rollup for the mechanic summary. Counts offers the mechanic bid on plus
    * closed/expired offers they ignored; currently-open unbid offers are excluded so live tenders do
    * not depress the rate before the mechanic has a chance to answer.
    */
