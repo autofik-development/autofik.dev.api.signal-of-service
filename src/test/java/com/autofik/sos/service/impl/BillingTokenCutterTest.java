@@ -19,6 +19,7 @@ import com.autofik.sos.exception.ServiceUnavailableException;
 import com.autofik.sos.repository.MechanicRepository;
 import com.autofik.sos.repository.UserRepository;
 import com.autofik.sos.service.BillingClient;
+import com.autofik.sos.service.MedusaService;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.Optional;
 import java.util.UUID;
@@ -28,6 +29,7 @@ import org.junit.jupiter.api.Test;
 class BillingTokenCutterTest {
 
   private final BillingClient client = mock(BillingClient.class);
+  private final MedusaService medusa = mock(MedusaService.class);
   private final UserRepository users = mock(UserRepository.class);
   private final MechanicRepository mechanics = mock(MechanicRepository.class);
   private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
@@ -35,12 +37,15 @@ class BillingTokenCutterTest {
   private final UUID sosId = UUID.randomUUID();
   private final UUID userId = UUID.randomUUID();
   private final UUID mechanicId = UUID.randomUUID();
+  private BillingActivationService activation;
   private BillingTokenCutter cutter;
 
   @BeforeEach
   void setUp() {
     config.setEnabled(true);
-    cutter = new BillingTokenCutter(config, client, users, mechanics, meters);
+    when(medusa.fetchAppVersion()).thenReturn(new MedusaService.AppReleaseStatus(0, 0));
+    activation = new BillingActivationService(config, medusa);
+    cutter = new BillingTokenCutter(activation, client, users, mechanics, meters);
     when(users.findById(userId))
         .thenReturn(Optional.of(User.builder().userId(userId).role("CUSTOMER").build()));
     when(mechanics.findById(mechanicId))
@@ -134,10 +139,23 @@ class BillingTokenCutterTest {
   }
 
   @Test
-  void billingOff_callsNothing() {
+  void billingOff_callsNothing() throws Exception {
     config.setEnabled(false);
 
     cutter.consumeAsync(sosId, userId, mechanicId);
+    Thread.sleep(150);
+
+    verify(medusa, never()).fetchAppVersion();
+    verify(client, never()).consume(any(), any(), any());
+  }
+
+  @Test
+  void appReleaseOne_consumeAsync_skipsBothCuts() throws Exception {
+    when(medusa.fetchAppVersion()).thenReturn(new MedusaService.AppReleaseStatus(1, 0));
+
+    cutter.consumeAsync(sosId, userId, mechanicId);
+    verify(medusa, timeout(5000)).fetchAppVersion();
+    Thread.sleep(150);
 
     verify(client, never()).consume(any(), any(), any());
   }

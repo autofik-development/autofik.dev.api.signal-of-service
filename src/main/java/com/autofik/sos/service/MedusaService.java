@@ -19,6 +19,21 @@ public interface MedusaService {
   record ServiceGroup(String key, List<String> skillTags, boolean matchAllSkills) {}
 
   /**
+   * App release flags from {@code GET /store/app-version}.
+   *
+   * <p>A value of {@code 1} means skip billing; {@code 0} means billing is active. Billing is
+   * active only when both platforms report {@code 0}.
+   *
+   * @param iosRelease {@code data.app.ios.app_release}
+   * @param androidRelease {@code data.app.android.app_release}
+   */
+  record AppReleaseStatus(int iosRelease, int androidRelease) {
+    public boolean isBillingActive() {
+      return iosRelease == 0 && androidRelease == 0;
+    }
+  }
+
+  /**
    * Resolves the key and the matching mechanic skill tags of a Medusa service group.
    *
    * @param serviceGroupId The unique identifier of the service group to look up.
@@ -27,4 +42,14 @@ public interface MedusaService {
    * @throws com.autofik.sos.exception.ServiceUnavailableException if the external API call fails.
    */
   ServiceGroup resolveServiceGroup(String serviceGroupId);
+
+  /**
+   * Fetches the current iOS and Android {@code app_release} flags from Medusa's public store
+   * endpoint ({@code GET /store/app-version}).
+   *
+   * @return The parsed iOS and Android release flags.
+   * @throws com.autofik.sos.exception.ServiceUnavailableException if Medusa is unreachable or
+   *     returns an incomplete payload.
+   */
+  AppReleaseStatus fetchAppVersion();
 }

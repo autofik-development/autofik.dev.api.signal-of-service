@@ -1,6 +1,5 @@
 package com.autofik.sos.service.impl;
 
-import com.autofik.sos.config.BillingConfig;
 import com.autofik.sos.domain.entity.Mechanic;
 import com.autofik.sos.domain.entity.User;
 import com.autofik.sos.exception.PlanRequiredException;
@@ -34,7 +33,7 @@ public class BillingTokenCutter {
   private static final String DEFAULT_CUSTOMER_ROLE = "user";
   private static final String DEFAULT_MECHANIC_ROLE = "mechanic";
 
-  private final BillingConfig config;
+  private final BillingActivationService activation;
   private final BillingClient client;
   private final UserRepository userRepository;
   private final MechanicRepository mechanicRepository;
@@ -42,11 +41,14 @@ public class BillingTokenCutter {
 
   /** Fire and forget; call after the completing transaction has committed. */
   public void consumeAsync(UUID sosId, UUID userId, UUID mechanicId) {
-    if (!config.isEnabled()) {
-      return;
-    }
-    Thread.startVirtualThread(() -> consumeCustomer(sosId, userId, 1000L));
-    Thread.startVirtualThread(() -> consumeMechanic(sosId, mechanicId, 1000L));
+    Thread.startVirtualThread(
+        () -> {
+          if (!activation.isBillingActive()) {
+            return;
+          }
+          Thread.startVirtualThread(() -> consumeCustomer(sosId, userId, 1000L));
+          Thread.startVirtualThread(() -> consumeMechanic(sosId, mechanicId, 1000L));
+        });
   }
 
   void consumeCustomer(UUID sosId, UUID userId, long backoffMs) {

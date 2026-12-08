@@ -1,6 +1,5 @@
 package com.autofik.sos.service.impl;
 
-import com.autofik.sos.config.BillingConfig;
 import com.autofik.sos.domain.entity.Mechanic;
 import com.autofik.sos.domain.entity.User;
 import com.autofik.sos.dto.external.BillingVerifyResponse;
@@ -19,7 +18,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * Asks billing live whether a customer (at SOS create) or a mechanic (at bid) may go on, saves
  * billing's plan on that person's row, then applies {@link BillingAccessPolicy}. Call it outside
- * any transaction. Does nothing while {@code billing.enabled} is false.
+ * any transaction. Does nothing while {@link BillingActivationService#isBillingActive()} is false.
  *
  * <p>The saved plan is a snapshot for places that cannot call billing. It never decides: this live
  * answer does. The token balance is read here and never stored.
@@ -33,7 +32,7 @@ public class BillingGate {
   private static final String DEFAULT_CUSTOMER_ROLE = "user";
   private static final String DEFAULT_MECHANIC_ROLE = "mechanic";
 
-  private final BillingConfig config;
+  private final BillingActivationService activation;
   private final BillingClient client;
   private final BillingAccessPolicy policy;
   private final UserRepository userRepository;
@@ -41,7 +40,7 @@ public class BillingGate {
   private final TransactionTemplate tx;
 
   public void requireCustomer(UUID userId) {
-    if (!config.isEnabled()) {
+    if (!activation.isBillingActive()) {
       return;
     }
     String role = userRepository.findById(userId).map(User::getRole).orElse(DEFAULT_CUSTOMER_ROLE);
@@ -60,7 +59,7 @@ public class BillingGate {
   }
 
   public void requireMechanic(UUID mechanicId) {
-    if (!config.isEnabled()) {
+    if (!activation.isBillingActive()) {
       return;
     }
     String role =
@@ -87,7 +86,7 @@ public class BillingGate {
     // Billing must answer for the account that asked; never write one account's plan to another.
     if (plan.userId() == null || !plan.userId().equalsIgnoreCase(id.toString())) {
       log.error("Billing answered for a different account than {}", id);
-      throw new ServiceUnavailableException("Unable to verify the billing plan");
+      throw new ServiceUnavailableException("Unable to verify the billing plan: account mismatch");
     }
     return plan;
   }
