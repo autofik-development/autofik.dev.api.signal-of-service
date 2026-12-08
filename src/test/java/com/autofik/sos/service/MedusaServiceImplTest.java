@@ -277,4 +277,67 @@ class MedusaServiceImplTest {
     assertThatThrownBy(() -> service().resolveServiceGroup("sg"))
         .isInstanceOf(EntityNotFoundException.class);
   }
+
+  @Test
+  void fetchAppVersion_parsesIosAndAndroidRelease_withoutSendingServiceKey() {
+    body =
+        """
+        {
+          "status": "in_review",
+          "data": {
+            "is_update": 1,
+            "app": {
+              "ios": { "version": "", "in_review": "", "app_release": 1 },
+              "android": { "version": "0.0.0", "in_review": "1.0.0", "app_release": 0 }
+            },
+            "force_update": 0
+          }
+        }
+        """;
+
+    var appVersion = service().fetchAppVersion();
+
+    assertThat(seenPath.get()).isEqualTo("/store/app-version");
+    assertThat(seenKey.get()).isNull();
+    assertThat(appVersion.iosRelease()).isEqualTo(1);
+    assertThat(appVersion.androidRelease()).isEqualTo(0);
+    assertThat(appVersion.isBillingActive()).isFalse();
+  }
+
+  @Test
+  void fetchAppVersion_bothZero_reportsBillingActive() {
+    body =
+        """
+        {
+          "status": "released",
+          "data": {
+            "app": {
+              "ios": { "app_release": 0 },
+              "android": { "app_release": 0 }
+            }
+          }
+        }
+        """;
+
+    var appVersion = service().fetchAppVersion();
+
+    assertThat(appVersion.isBillingActive()).isTrue();
+  }
+
+  @Test
+  void fetchAppVersion_missingAppBlock_becomesServiceUnavailable() {
+    body = "{\"status\":\"ok\",\"data\":{}}";
+
+    assertThatThrownBy(() -> service().fetchAppVersion())
+        .isInstanceOf(ServiceUnavailableException.class);
+  }
+
+  @Test
+  void fetchAppVersion_http500_becomesServiceUnavailable() {
+    status = 500;
+    body = "{\"message\":\"boom\"}";
+
+    assertThatThrownBy(() -> service().fetchAppVersion())
+        .isInstanceOf(ServiceUnavailableException.class);
+  }
 }

@@ -2,6 +2,7 @@ package com.autofik.sos.service.impl;
 
 import com.autofik.sos.config.MedusaConfig;
 import com.autofik.sos.config.TracingConfig;
+import com.autofik.sos.dto.external.MedusaAppVersionResponse;
 import com.autofik.sos.dto.external.MedusaServiceGroupResponse;
 import com.autofik.sos.exception.ServiceUnavailableException;
 import com.autofik.sos.service.MedusaService;
@@ -26,8 +27,13 @@ import org.springframework.web.client.RestClient;
 @Slf4j
 public class MedusaServiceImpl implements MedusaService {
 
-  /** Pre-configured, thread-safe HTTP client instance for executing requests to Medusa. */
+  static final String APP_VERSION_PATH = "/store/app-version";
+
+  /** Pre-configured, thread-safe HTTP client instance for executing admin requests to Medusa. */
   private final RestClient restClient;
+
+  /** Pre-configured HTTP client for public store endpoints that do not require X-Service-Key. */
+  private final RestClient storeRestClient;
 
   /** Unobserved; for tests that build the client by hand. */
   public MedusaServiceImpl(MedusaConfig config) {
@@ -59,6 +65,13 @@ public class MedusaServiceImpl implements MedusaService {
             // on the request. The registry rather than Boot's RestClient.Builder, which this
             // module does not have, so the JDK factory and timeouts above stay. No header is
             // recorded (the service key stays off the span), and the URL loses its query.
+            .observationRegistry(observationRegistry)
+            .observationConvention(new TracingConfig.QuerylessClientRequestConvention())
+            .build();
+    this.storeRestClient =
+        RestClient.builder()
+            .requestFactory(requestFactory)
+            .baseUrl(config.getBaseUrl())
             .observationRegistry(observationRegistry)
             .observationConvention(new TracingConfig.QuerylessClientRequestConvention())
             .build();
@@ -116,6 +129,36 @@ public class MedusaServiceImpl implements MedusaService {
       log.error(
           "Failed to fetch service group '{}' from Medusa: {}", serviceGroupId, e.getMessage());
       throw new ServiceUnavailableException("Unable to reach Medusa to validate service group");
+    }
+  }
+
+  @Override
+  public AppReleaseStatus fetchAppVersion() {
+    try {
+      MedusaAppVersionResponse response =
+          storeRestClient
+              .get()
+              .uri(APP_VERSION_PATH)
+              .retrieve()
+              .body(MedusaAppVersionResponse.class);
+      if (response == null || response.data() == null || response.data().app() == null) {
+        log.error("Medusa app-version answered without data.app");
+        throw new ServiceUnavailableException("Unable to read app release version from Medusa");
+      }
+      MedusaAppVersionResponse.App app = response.data().app();
+      if (app.ios() == null
+          || app.ios().appRelease() == null
+          || app.android() == null
+          || app.android().appRelease() == null) {
+        log.error("Medusa app-version answered without ios/android app_release flags");
+        throw new ServiceUnavailableException("Unable to read app release version from Medusa");
+      }
+      return new AppReleaseStatus(app.ios().appRelease(), app.android().appRelease());
+    } catch (ServiceUnavailableException e) {
+      throw e;
+    } catch (Exception e) {
+      log.error("Failed to fetch app version from Medusa: {}", e.getMessage());
+      throw new ServiceUnavailableException("Unable to reach Medusa to read app release version");
     }
   }
 }

@@ -1,8 +1,11 @@
 package com.autofik.sos.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.when;
 
 import com.autofik.sos.domain.entity.Mechanic;
+import com.autofik.sos.service.MedusaService;
+import com.autofik.sos.service.impl.BillingActivationService;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -22,6 +25,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
@@ -142,12 +146,16 @@ class BillingFlowIntegrationTest extends FlowTestSupport {
     r.add("billing.allowed-tiers.mechanic", () -> "");
   }
 
+  @Autowired private BillingActivationService billingActivationService;
+
   @BeforeEach
   void resetBilling() {
     CALLS.clear();
     NO_PLAN.clear();
     CONSUME_STATUSES.clear();
     verifyStatus = 200;
+    billingActivationService.clearCache();
+    when(medusaService.fetchAppVersion()).thenReturn(new MedusaService.AppReleaseStatus(0, 0));
   }
 
   private static List<Call> calls(Predicate<Call> p) {
@@ -299,6 +307,23 @@ class BillingFlowIntegrationTest extends FlowTestSupport {
 
     Thread.sleep(1500);
     assertThat(consumes()).isEmpty();
+  }
+
+  @Test
+  void appReleaseOne_skipsBillingVerifyAndConsume() throws Exception {
+    billingActivationService.clearCache();
+    when(medusaService.fetchAppVersion()).thenReturn(new MedusaService.AppReleaseStatus(1, 0));
+    Driver d = newDriver();
+    Mechanic m = skilledMechanic(SOS_LAT, SOS_LNG, PROBLEM_TYPE);
+    NO_PLAN.add(d.user().getUserId().toString());
+    NO_PLAN.add(m.getMechanicId().toString());
+
+    UUID sosId = createSosOk(d);
+    completeJob(d, m, sosId);
+
+    Thread.sleep(1500);
+    assertThat(CALLS).isEmpty();
+    assertThat(sosStatus(d, sosId)).isEqualTo("COMPLETED");
   }
 
   // ── helpers ────────────────────────────────────────────────────────────────

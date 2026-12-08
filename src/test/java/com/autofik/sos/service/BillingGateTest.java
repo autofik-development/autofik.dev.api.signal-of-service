@@ -19,6 +19,7 @@ import com.autofik.sos.exception.ServiceUnavailableException;
 import com.autofik.sos.repository.MechanicRepository;
 import com.autofik.sos.repository.UserRepository;
 import com.autofik.sos.service.impl.BillingAccessPolicy;
+import com.autofik.sos.service.impl.BillingActivationService;
 import com.autofik.sos.service.impl.BillingGate;
 import java.time.LocalDateTime;
 import java.util.Optional;
@@ -32,6 +33,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 class BillingGateTest {
 
   private final BillingConfig config = new BillingConfig();
+  private final MedusaService medusa = mock(MedusaService.class);
+  private final BillingActivationService activation = new BillingActivationService(config, medusa);
   private final BillingClient client = mock(BillingClient.class);
   private final UserRepository users = mock(UserRepository.class);
   private final MechanicRepository mechanics = mock(MechanicRepository.class);
@@ -43,8 +46,13 @@ class BillingGateTest {
         }
       };
   private final BillingGate gate =
-      new BillingGate(config, client, new BillingAccessPolicy(config), users, mechanics, tx);
+      new BillingGate(activation, client, new BillingAccessPolicy(config), users, mechanics, tx);
   private final UUID id = UUID.randomUUID();
+
+  private void enableBilling() {
+    config.setEnabled(true);
+    when(medusa.fetchAppVersion()).thenReturn(new MedusaService.AppReleaseStatus(0, 0));
+  }
 
   private Data plan(String owner, Integer tokens, Boolean expired) {
     return new Data(owner, "b1", "plan_pro", "Pro", tokens, expired, true);
@@ -55,12 +63,23 @@ class BillingGateTest {
     gate.requireCustomer(id);
     gate.requireMechanic(id);
 
+    verifyNoInteractions(medusa, client, users, mechanics);
+  }
+
+  @Test
+  void appReleaseOne_skipsBillingChecks() {
+    config.setEnabled(true);
+    when(medusa.fetchAppVersion()).thenReturn(new MedusaService.AppReleaseStatus(1, 0));
+
+    gate.requireCustomer(id);
+    gate.requireMechanic(id);
+
     verifyNoInteractions(client, users, mechanics);
   }
 
   @Test
   void customer_sendsTheStoredRole_savesThePlan_andPasses() {
-    config.setEnabled(true);
+    enableBilling();
     when(users.findById(id))
         .thenReturn(Optional.of(User.builder().userId(id).role("CUSTOMER").build()));
     when(client.verify(id, "CUSTOMER")).thenReturn(plan(id.toString(), 3, false));
@@ -80,7 +99,7 @@ class BillingGateTest {
 
   @Test
   void mechanic_goesThroughTheMechanicTable() {
-    config.setEnabled(true);
+    enableBilling();
     when(mechanics.findById(id))
         .thenReturn(Optional.of(Mechanic.builder().mechanicId(id).role("GARAGE").build()));
     when(client.verify(id, "GARAGE")).thenReturn(plan(id.toString(), null, false));
@@ -101,7 +120,7 @@ class BillingGateTest {
 
   @Test
   void anExpiredPlan_isStillSaved_thenRefused() {
-    config.setEnabled(true);
+    enableBilling();
     when(users.findById(id)).thenReturn(Optional.empty());
     when(client.verify(id, "user")).thenReturn(plan(id.toString(), 3, true));
 
@@ -112,7 +131,7 @@ class BillingGateTest {
 
   @Test
   void aNoPlanAnswer_savesNothing() {
-    config.setEnabled(true);
+    enableBilling();
     when(users.findById(id)).thenReturn(Optional.empty());
     when(client.verify(id, "user"))
         .thenThrow(new PlanRequiredException(PlanRequiredException.Reason.NO_PLAN));
@@ -124,7 +143,7 @@ class BillingGateTest {
 
   @Test
   void billingDown_isUnavailable() {
-    config.setEnabled(true);
+    enableBilling();
     when(users.findById(id)).thenReturn(Optional.empty());
     when(client.verify(id, "user")).thenThrow(new ServiceUnavailableException("down"));
 
@@ -134,7 +153,7 @@ class BillingGateTest {
 
   @Test
   void anAnswerForAnotherAccount_isRefused_andNeverSaved() {
-    config.setEnabled(true);
+    enableBilling();
     when(users.findById(id)).thenReturn(Optional.empty());
     when(client.verify(id, "user")).thenReturn(plan(UUID.randomUUID().toString(), 3, false));
 
@@ -146,7 +165,7 @@ class BillingGateTest {
 
   @Test
   void anAnswerWithoutAUserId_isRefused() {
-    config.setEnabled(true);
+    enableBilling();
     when(users.findById(id)).thenReturn(Optional.empty());
     when(client.verify(id, "user")).thenReturn(plan(null, 3, false));
 
@@ -156,7 +175,7 @@ class BillingGateTest {
 
   @Test
   void aFailedSave_doesNotFailTheRequest() {
-    config.setEnabled(true);
+    enableBilling();
     when(users.findById(id)).thenReturn(Optional.empty());
     when(client.verify(id, "user")).thenReturn(plan(id.toString(), 3, false));
     when(users.updatePlan(any(), any(), any(), any(), any(), any(), any()))
