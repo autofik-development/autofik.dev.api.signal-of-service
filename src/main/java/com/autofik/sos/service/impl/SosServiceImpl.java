@@ -61,6 +61,7 @@ import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.Point;
 import org.springframework.beans.factory.ObjectProvider;
@@ -292,7 +293,8 @@ public class SosServiceImpl implements SosService {
    * otherwise leave the ticket PENDING (an active ticket, so the driver cannot raise another) until
    * the next restart. Does not re-arm timers; the startup hook does that once.
    */
-  @Scheduled(fixedDelayString = "${sos.expiry.sweep-interval-ms:30000}")
+  @Scheduled(fixedDelayString = "${sos.expiry.sweep-interval-ms}")
+  @SchedulerLock(name = "sosExpirySweep", lockAtLeastFor = "${sos.expiry.sweep-interval-ms}")
   public void sweepOverdueExpiry() {
     expireOverdue();
   }
@@ -1137,7 +1139,10 @@ public class SosServiceImpl implements SosService {
    * own transaction and re-checked under the ticket's row lock, so a customer answering at the same
    * moment wins and nothing is applied twice.
    */
-  @Scheduled(fixedDelayString = "${sos.completion.sweep-interval-ms:15000}")
+  @Scheduled(fixedDelayString = "${sos.completion.sweep-interval-ms}")
+  @SchedulerLock(
+      name = "sosCompletionSweep",
+      lockAtLeastFor = "${sos.completion.sweep-interval-ms}")
   public void approveOverdueCompletions() {
     LocalDateTime now = LocalDateTime.now();
     // Arrival and completion requests have their own windows; fetch from the shorter one and let
@@ -2216,7 +2221,8 @@ public class SosServiceImpl implements SosService {
    * minutes without ever moving; the customer can cancel at any time. Cap the confirmations if that
    * is ever abused.
    */
-  @Scheduled(fixedDelayString = "${sos.no-show.sweep-interval-ms:30000}")
+  @Scheduled(fixedDelayString = "${sos.no-show.sweep-interval-ms}")
+  @SchedulerLock(name = "sosNoShowSweep", lockAtLeastFor = "${sos.no-show.sweep-interval-ms}")
   public void checkNoShowJobs() {
     if (noShowStalledMinutes <= 0) return;
     for (BidSos candidate : bidSosRepository.findAcceptedBeforeArrival()) {

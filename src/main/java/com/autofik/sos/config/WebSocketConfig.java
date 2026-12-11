@@ -5,6 +5,7 @@ import com.autofik.sos.security.CurrentUser;
 import com.autofik.sos.security.MicroserviceTokenSdk;
 import com.autofik.sos.security.UserContextRejectedException;
 import java.security.Principal;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -16,6 +17,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.server.ServerHttpRequest;
 import org.springframework.http.server.ServerHttpResponse;
 import org.springframework.messaging.simp.config.ChannelRegistration;
@@ -58,7 +60,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
   public void registerStompEndpoints(StompEndpointRegistry registry) {
     registry
         .addEndpoint("/ws")
-        .setAllowedOriginPatterns(allowedOrigins)
+        .setAllowedOriginPatterns(parseAllowedOrigins(allowedOrigins))
         .addInterceptors(
             new HandshakeInterceptor() {
               @Override
@@ -75,7 +77,8 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                   caller = tokenSdk.resolveCurrentUser(name -> request.getHeaders().getFirst(name));
                 } catch (UserContextRejectedException rejected) {
                   log.warn("Rejected WebSocket upgrade: {}", rejected.getMessage());
-                  return false; // 403 on the upgrade
+                  response.setStatusCode(rejected.status());
+                  return false;
                 }
 
                 // Local development only. A browser cannot set headers on a WebSocket
@@ -87,7 +90,10 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                   caller = devCallerFromQuery(request);
                 }
 
-                if (caller.isEmpty()) return false;
+                if (caller.isEmpty()) {
+                  response.setStatusCode(HttpStatus.UNAUTHORIZED);
+                  return false;
+                }
 
                 attributes.put(
                     CALLER_ATTRIBUTE,
@@ -116,6 +122,16 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                 return (Principal) attributes.get(CALLER_ATTRIBUTE);
               }
             });
+  }
+
+  static String[] parseAllowedOrigins(String raw) {
+    if (raw == null || raw.isBlank()) {
+      return new String[0];
+    }
+    return Arrays.stream(raw.split(","))
+        .map(String::trim)
+        .filter(s -> !s.isEmpty())
+        .toArray(String[]::new);
   }
 
   /**
