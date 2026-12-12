@@ -16,6 +16,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.server.ServerHttpRequest;
 import org.springframework.http.server.ServerHttpResponse;
 import org.springframework.messaging.simp.config.ChannelRegistration;
@@ -195,5 +196,39 @@ class WebSocketHandshakeTest {
     ChannelRegistration reg = mock(ChannelRegistration.class, RETURNS_SELF);
     config.configureClientInboundChannel(reg);
     verify(reg).executor(any());
+  }
+
+  @Test
+  void parseAllowedOrigins_splitsCommaSeparatedPatternsAndTrimsWhitespace() {
+    assertThat(WebSocketConfig.parseAllowedOrigins("https://a.autofik.com, https://*.autofik.com "))
+        .containsExactly("https://a.autofik.com", "https://*.autofik.com");
+    assertThat(WebSocketConfig.parseAllowedOrigins("*")).containsExactly("*");
+    assertThat(WebSocketConfig.parseAllowedOrigins("  ")).isEmpty();
+    assertThat(WebSocketConfig.parseAllowedOrigins(null)).isEmpty();
+  }
+
+  @Test
+  void rejectedHandshake_setsExplicitHttpStatusOnResponse() throws Exception {
+    ServerHttpRequest missingReq = mock(ServerHttpRequest.class);
+    when(missingReq.getHeaders()).thenReturn(new HttpHeaders());
+    when(missingReq.getURI()).thenReturn(URI.create("ws://h/ws"));
+    ServerHttpResponse missingRes = mock(ServerHttpResponse.class);
+    assertThat(
+            interceptor.beforeHandshake(
+                missingReq, missingRes, mock(WebSocketHandler.class), new HashMap<>()))
+        .isFalse();
+    verify(missingRes).setStatusCode(HttpStatus.UNAUTHORIZED);
+
+    ServerHttpRequest badRoleReq = mock(ServerHttpRequest.class);
+    HttpHeaders badHeaders = new HttpHeaders();
+    badHeaders.add("user-context", ctx("user", "ADMIN", true));
+    when(badRoleReq.getHeaders()).thenReturn(badHeaders);
+    when(badRoleReq.getURI()).thenReturn(URI.create("ws://h/ws"));
+    ServerHttpResponse badRoleRes = mock(ServerHttpResponse.class);
+    assertThat(
+            interceptor.beforeHandshake(
+                badRoleReq, badRoleRes, mock(WebSocketHandler.class), new HashMap<>()))
+        .isFalse();
+    verify(badRoleRes).setStatusCode(HttpStatus.FORBIDDEN);
   }
 }

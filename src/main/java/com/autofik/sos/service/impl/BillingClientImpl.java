@@ -68,7 +68,8 @@ public class BillingClientImpl implements BillingClient {
     // Billing answers 400 without userRole, so a missing one is our bug, not the customer's.
     if (role == null || role.isBlank()) {
       log.error("Billing verify needs a role for {}", userId);
-      throw new ServiceUnavailableException("Unable to verify the billing plan");
+      throw new ServiceUnavailableException(
+          "Unable to verify the billing plan: account role is missing");
     }
     try {
       BillingVerifyResponse response =
@@ -84,7 +85,7 @@ public class BillingClientImpl implements BillingClient {
               .body(BillingVerifyResponse.class);
       if (response == null || response.data() == null) {
         log.error("Billing verify answered without data");
-        throw new ServiceUnavailableException("Unable to verify the billing plan");
+        throw new ServiceUnavailableException("Unable to verify the billing plan: empty response");
       }
       BillingVerifyResponse.Data data = response.data();
       // No paid plan is a 200 with no billingId, not a 404.
@@ -102,10 +103,11 @@ public class BillingClientImpl implements BillingClient {
       log.error(
           "Billing refused the verify call with {}: check the key and the contract",
           e.getStatusCode());
-      throw new ServiceUnavailableException("Unable to verify the billing plan");
+      throw new ServiceUnavailableException("Unable to verify the billing plan: request rejected");
     } catch (Exception e) {
       log.error("Billing verify failed: {}", e.toString());
-      throw new ServiceUnavailableException("Unable to verify the billing plan");
+      throw new ServiceUnavailableException(
+          "Unable to verify the billing plan: billing unreachable");
     }
   }
 

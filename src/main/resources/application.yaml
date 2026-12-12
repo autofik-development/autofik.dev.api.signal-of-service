@@ -125,6 +125,9 @@ aws:
 
 server:
   port: ${SERVER_PORT}
+  # Gateway caps user-context at 7 KB and forwards Authorization + WebSocket headers alongside it;
+  # Tomcat's 8 KB default rejects large JWT + vehicle profiles with 400.
+  max-http-request-header-size: 16KB
   tomcat:
     # Exposes tomcat.threads.busy / tomcat.threads.current to Micrometer.
     mbeanregistry:
@@ -343,6 +346,9 @@ sos:
   customer-wait:
     # Minutes a mechanic waits at ARRIVED before they may end the job for a missing customer.
     minutes: ${SOS_CUSTOMER_WAIT_MINUTES}
+  expiry:
+    # How often the safety-net sweep looks for tickets whose expiry timer was lost.
+    sweep-interval-ms: ${SOS_EXPIRY_SWEEP_INTERVAL_MS}
   scheduler:
     # Threads for the timers (bidding expiry, sweeps).
     pool-size: ${SOS_SCHEDULER_POOL_SIZE}
