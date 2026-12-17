@@ -1,6 +1,7 @@
 package com.autofik.sos.exception;
 
 import jakarta.persistence.EntityNotFoundException;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import java.time.LocalDateTime;
@@ -105,10 +106,15 @@ public class GlobalExceptionHandler {
   /**
    * Handles Jakarta/Hibernate Bean Validation failures when processing `@Valid` request bodies.
    * Extracts field names and error messages into a details map. Maps to HTTP 400 Bad Request.
+   *
+   * <p>Logs one WARN line with the keys the client sent, the ones it sent that are not fields, and
+   * the fields it did not send (see {@link ValidationInputLog#describe}). Key names only, no
+   * values.
    */
   @ExceptionHandler(MethodArgumentNotValidException.class)
   @ResponseStatus(HttpStatus.BAD_REQUEST)
-  public ErrorResponse handleValidation(MethodArgumentNotValidException ex) {
+  public ErrorResponse handleValidation(
+      MethodArgumentNotValidException ex, HttpServletRequest request) {
     Map<String, String> details =
         ex.getBindingResult().getFieldErrors().stream()
             .collect(
@@ -117,6 +123,14 @@ public class GlobalExceptionHandler {
                     FieldError::getDefaultMessage,
                     (a, b) -> a, // If duplicate keys occur, keep the first validation error
                     LinkedHashMap::new)); // Maintains the field declaration order
+    log.warn(
+        "Validation failed on {} {}: {}",
+        request.getMethod(),
+        request.getRequestURI(),
+        ValidationInputLog.describe(
+            ValidationInputLog.capturedBody(request),
+            ex.getParameter().getParameterType(),
+            details));
     return new ErrorResponse(400, "Bad Request", "Validation failed", LocalDateTime.now(), details);
   }
 
