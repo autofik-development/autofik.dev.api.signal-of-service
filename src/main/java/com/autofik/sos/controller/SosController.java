@@ -49,7 +49,7 @@ public class SosController {
   @ResponseStatus(HttpStatus.CREATED)
   @PreAuthorize("hasRole('USER')")
   public SosRequestResponse create(
-      @RequestBody CreateSosRequest request, @AuthUser CurrentUser caller) {
+      @Valid @RequestBody CreateSosRequest request, @AuthUser CurrentUser caller) {
     Caller.mustMatch(caller.id(), request.userId());
     return sosService.create(request);
   }
