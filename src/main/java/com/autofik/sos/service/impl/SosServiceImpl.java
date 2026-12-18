@@ -496,6 +496,7 @@ public class SosServiceImpl implements SosService {
   public SosRequestResponse create(CreateSosRequest request) {
     // Enforce structural restriction: A user can only process one active distress event at a time
     if (sosRequestRepository.existsByUserUserIdAndStatusIn(request.userId(), ACTIVE_STATUSES)) {
+      log.warn("SOS create refused for user {}: already has an active SOS", request.userId());
       throw new ConflictException("You already have an active SOS request");
     }
 
@@ -516,6 +517,7 @@ public class SosServiceImpl implements SosService {
       allowed = Boolean.TRUE;
     }
     if (!Boolean.TRUE.equals(allowed)) {
+      log.warn("SOS create refused for user {}: cooldown active", request.userId());
       throw new TooManyRequestsException(
           "Please wait "
               + createCooldownSeconds
@@ -537,6 +539,13 @@ public class SosServiceImpl implements SosService {
       MedusaService.ServiceGroup resolved = group;
       sos = transactionTemplate.execute(status -> persistSos(request, resolved));
     } catch (RuntimeException e) {
+      log.warn(
+          "SOS create failed for user {} (serviceGroupId={}, vehicleId={}): {}: {}",
+          request.userId(),
+          request.serviceGroupId(),
+          request.vehicleId(),
+          e.getClass().getSimpleName(),
+          e.getMessage());
       releaseCreateCooldown(request.userId());
       throw e;
     }

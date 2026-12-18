@@ -158,6 +158,7 @@ public class GlobalExceptionHandler {
                     ConstraintViolation::getMessage,
                     (a, b) -> a, // If the same parameter fails twice, keep the first message
                     LinkedHashMap::new));
+    log.warn("400 constraint violation: {}", details);
     return new ErrorResponse(400, "Bad Request", "Validation failed", LocalDateTime.now(), details);
   }
 
@@ -190,6 +191,7 @@ public class GlobalExceptionHandler {
   @ExceptionHandler(HttpMessageNotReadableException.class)
   @ResponseStatus(HttpStatus.BAD_REQUEST)
   public ErrorResponse handleUnreadableBody(HttpMessageNotReadableException ex) {
+    log.warn("400 unreadable body: {}", ex.getMostSpecificCause().getMessage());
     return new ErrorResponse(400, "Bad Request", "Malformed request body", LocalDateTime.now());
   }
 
@@ -200,6 +202,7 @@ public class GlobalExceptionHandler {
   @ExceptionHandler(MethodArgumentTypeMismatchException.class)
   @ResponseStatus(HttpStatus.BAD_REQUEST)
   public ErrorResponse handleTypeMismatch(MethodArgumentTypeMismatchException ex) {
+    log.warn("400 type mismatch on '{}': {}", ex.getName(), ex.getMessage());
     return new ErrorResponse(
         400,
         "Bad Request",
@@ -250,6 +253,7 @@ public class GlobalExceptionHandler {
   @ExceptionHandler(MissingServletRequestParameterException.class)
   @ResponseStatus(HttpStatus.BAD_REQUEST)
   public ErrorResponse handleMissingParameter(MissingServletRequestParameterException ex) {
+    log.warn("400 missing parameter '{}'", ex.getParameterName());
     return new ErrorResponse(
         400,
         "Bad Request",
@@ -289,6 +293,7 @@ public class GlobalExceptionHandler {
   @ExceptionHandler(BadRequestException.class)
   @ResponseStatus(HttpStatus.BAD_REQUEST)
   public ErrorResponse handleBadRequest(BadRequestException ex) {
+    log.warn("400 bad request: {}", ex.getMessage());
     return new ErrorResponse(400, "Bad Request", ex.getMessage(), LocalDateTime.now());
   }
 
