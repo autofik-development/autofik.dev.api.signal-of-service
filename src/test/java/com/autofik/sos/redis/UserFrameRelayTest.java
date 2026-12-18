@@ -1,6 +1,7 @@
 package com.autofik.sos.redis;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
@@ -21,6 +22,9 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
 import org.springframework.messaging.converter.JacksonJsonMessageConverter;
+import org.springframework.messaging.converter.MessageConversionException;
+import org.springframework.messaging.converter.MessageConverter;
+import org.springframework.messaging.converter.SimpleMessageConverter;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -83,6 +87,33 @@ class UserFrameRelayTest {
 
     verify(channel).send(any());
     assertThat(gate.isDown()).isTrue();
+  }
+
+  private SimpMessagingTemplate proxiedWith(MessageConverter converter) {
+    SimpMessagingTemplate real = new SimpMessagingTemplate(channel);
+    real.setMessageConverter(converter);
+    UserFrameRelay other = new UserFrameRelay(provider(redis), provider(mapper), provider(gate));
+    return (SimpMessagingTemplate) other.postProcessAfterInitialization(real, "t2");
+  }
+
+  @Test
+  void nonByteArrayBody_isRelayedAsItsString() {
+    proxiedWith(new SimpleMessageConverter())
+        .convertAndSendToUser("u1", "/queue/sos-updates", "plain text");
+
+    ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+    verify(redis).convertAndSend(eq(UserFrameRelay.CHANNEL), body.capture());
+    assertThat(body.getValue()).contains("u1", "plain text");
+  }
+
+  @Test
+  void converterThatCannotConvert_isLeftToTheLocalSend_andNothingGoesToRedis() {
+    SimpMessagingTemplate template = proxiedWith(mock(MessageConverter.class));
+
+    assertThatThrownBy(
+            () -> template.convertAndSendToUser("u1", "/queue/sos-updates", Map.of("type", "X")))
+        .isInstanceOf(MessageConversionException.class);
+    verify(redis, never()).convertAndSend(any(String.class), any(String.class));
   }
 
   @Test

@@ -136,7 +136,7 @@ public class ValidationInputLog extends RequestBodyAdviceAdapter {
     }
     try {
       JsonNode node = JSON.readTree(body);
-      return node != null && node.isObject() ? node.propertyNames() : null;
+      return node.isObject() ? node.propertyNames() : null;
     } catch (JacksonException e) {
       return null;
     }

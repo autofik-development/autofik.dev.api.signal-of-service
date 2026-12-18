@@ -299,4 +299,40 @@ class SosSummaryServiceImplTest {
     assertThat(res.activeSosStatus()).isNull();
     assertThat(res.recentRequests()).isEmpty();
   }
+
+  @Test
+  void mechanicSummary_noOfferStatsRow_countsZeroOffers() {
+    when(mechanicRepository.findById(mechanicId)).thenReturn(Optional.empty());
+    when(sosOfferRepository.aggregateOfferStats(eq(mechanicId), any())).thenReturn(null);
+
+    MechanicSosSummaryResponse res = service.getMechanicSummary(mechanicId, 5);
+
+    assertThat(res.acceptanceRate()).isNull();
+  }
+
+  @Test
+  void customerSummary_completedRequest_prefersTheJobCompletedTime() {
+    LocalDateTime jobCompleted = LocalDateTime.of(2026, 12, 1, 10, 0);
+    when(sosRequestRepository.aggregateCustomerStats(eq(userId), any())).thenReturn(null);
+    when(sosRequestRepository.findFirstByUserUserIdAndStatusInOrderByCreatedAtDesc(
+            eq(userId), any()))
+        .thenReturn(Optional.empty());
+    when(sosRequestRepository.findRecentByUser(eq(userId), any()))
+        .thenReturn(
+            List.of(
+                new CustomerRecentSosRow(
+                    UUID.randomUUID(),
+                    "TOW",
+                    "BKK1",
+                    SosStatus.COMPLETED,
+                    null,
+                    mechanicId,
+                    LocalDateTime.of(2026, 12, 1, 9, 0),
+                    jobCompleted,
+                    LocalDateTime.of(2026, 12, 1, 11, 0))));
+
+    CustomerSosSummaryResponse res = service.getCustomerSummary(userId, 5);
+
+    assertThat(res.recentRequests().get(0).completedAt()).isEqualTo(jobCompleted);
+  }
 }

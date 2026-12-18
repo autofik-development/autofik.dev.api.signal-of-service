@@ -156,6 +156,26 @@ class ValidationInputLogTest {
   }
 
   @Test
+  void beforeBodyRead_outsideARequest_stillPassesTheBytesOn() throws Exception {
+    byte[] body = bytes("{\"userId\":\"x\"}");
+
+    HttpInputMessage passedOn =
+        advice.beforeBodyRead(
+            new MockHttpInputMessage(body),
+            param("validated"),
+            CreateSosRequest.class,
+            JacksonJsonHttpMessageConverter.class);
+
+    assertThat(passedOn.getBody().readAllBytes()).isEqualTo(body);
+  }
+
+  @Test
+  void emptyBody_saysSentUnknown() {
+    assertThat(ValidationInputLog.describe(new byte[0], CreateSosRequest.class, errors()))
+        .startsWith("CreateSosRequest sent=unknown");
+  }
+
+  @Test
   void capturedBody_isNull_whenNothingWasKept() {
     assertThat(ValidationInputLog.capturedBody(new MockHttpServletRequest())).isNull();
   }
