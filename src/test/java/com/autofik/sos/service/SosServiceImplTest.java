@@ -4310,6 +4310,19 @@ class SosServiceImplTest {
   }
 
   @Test
+  void isEligibleMechanic_noSkillTagsAndNotMatchAll_isNotEligible() {
+    SosRequest withNullTags = sosAt(SosStatus.PENDING);
+    withNullTags.setMatchAllSkills(false);
+    withNullTags.setRequiredSkillTags(null);
+    SosRequest withEmptyTags = sosAt(SosStatus.PENDING);
+    withEmptyTags.setMatchAllSkills(false);
+    withEmptyTags.setRequiredSkillTags(new String[0]);
+
+    assertThat(sosService.isEligibleMechanic(withNullTags, mechanicId)).isFalse();
+    assertThat(sosService.isEligibleMechanic(withEmptyTags, mechanicId)).isFalse();
+  }
+
+  @Test
   void isEligibleMechanic_ticketWithoutProblemType_isNotEligible() {
     SosRequest sos = sosAt(SosStatus.PENDING);
     sos.setProblemType(null);

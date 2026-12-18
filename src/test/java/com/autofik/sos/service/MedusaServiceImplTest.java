@@ -18,6 +18,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** The real RestClient against a throwaway local HTTP server: no mocks of the client itself. */
 class MedusaServiceImplTest {
@@ -336,6 +338,23 @@ class MedusaServiceImplTest {
   void fetchAppVersion_http500_becomesServiceUnavailable() {
     status = 500;
     body = "{\"message\":\"boom\"}";
+
+    assertThatThrownBy(() -> service().fetchAppVersion())
+        .isInstanceOf(ServiceUnavailableException.class);
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "null",
+        "{\"status\":\"ok\"}",
+        "{\"data\":{\"app\":{\"android\":{\"app_release\":0}}}}",
+        "{\"data\":{\"app\":{\"ios\":{\"version\":\"1\"},\"android\":{\"app_release\":0}}}}",
+        "{\"data\":{\"app\":{\"ios\":{\"app_release\":0}}}}",
+        "{\"data\":{\"app\":{\"ios\":{\"app_release\":0},\"android\":{\"version\":\"1\"}}}}"
+      })
+  void fetchAppVersion_incompleteBody_becomesServiceUnavailable(String json) {
+    body = json;
 
     assertThatThrownBy(() -> service().fetchAppVersion())
         .isInstanceOf(ServiceUnavailableException.class);

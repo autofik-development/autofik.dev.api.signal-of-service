@@ -18,6 +18,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.mock.http.MockHttpInputMessage;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.validation.BeanPropertyBindingResult;
 import org.springframework.validation.FieldError;
@@ -88,7 +89,8 @@ class ExceptionMappingTest {
 
     ErrorResponse r =
         handler.handleValidation(
-            new MethodArgumentNotValidException(new MethodParameter(m, 0), binding));
+            new MethodArgumentNotValidException(new MethodParameter(m, 0), binding),
+            new MockHttpServletRequest("POST", "/api/v1/sos"));
 
     assertThat(r.status()).isEqualTo(400);
     assertThat(r.details())
