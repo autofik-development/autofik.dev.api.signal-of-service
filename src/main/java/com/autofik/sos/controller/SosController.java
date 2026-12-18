@@ -17,6 +17,7 @@ import jakarta.validation.Valid;
 import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
@@ -39,6 +40,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api/v1/sos")
 @RequiredArgsConstructor
+@Slf4j
 @Validated
 public class SosController {
 
@@ -50,6 +52,18 @@ public class SosController {
   @PreAuthorize("hasRole('USER')")
   public SosRequestResponse create(
       @Valid @RequestBody CreateSosRequest request, @AuthUser CurrentUser caller) {
+    // Coordinates rounded to ~1 km: enough to spot a swapped lat/lng or a 0,0 from the app, without
+    // logging an exact position.
+    log.info(
+        "SOS create: caller={} bodyUserId={} serviceGroupId={} vehicleId={} descLen={} lat~{} lng~{} radiusKm={}",
+        caller.id(),
+        request.userId(),
+        request.serviceGroupId(),
+        request.vehicleId(),
+        request.description() == null ? 0 : request.description().length(),
+        Math.round(request.latitude() * 100) / 100.0,
+        Math.round(request.longitude() * 100) / 100.0,
+        request.broadcastRadiusKm());
     Caller.mustMatch(caller.id(), request.userId());
     return sosService.create(request);
   }
