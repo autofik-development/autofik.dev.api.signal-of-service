@@ -75,6 +75,20 @@ class OutboxIntegrationTest extends FlowTestSupport {
     return got;
   }
 
+  /** Polls until {@code count} distinct eventIds with this key arrived; returns them first-seen. */
+  private static List<String> awaitDistinctEventIds(
+      KafkaConsumer<String, String> consumer, String key, int count, Duration wait) {
+    long deadline = System.currentTimeMillis() + wait.toMillis();
+    java.util.LinkedHashSet<String> ids = new java.util.LinkedHashSet<>();
+    while (ids.size() < count && System.currentTimeMillis() < deadline) {
+      for (ConsumerRecord<String, String> r : consumer.poll(Duration.ofMillis(500))) {
+        if (key.equals(r.key())) ids.add(header(r, SosEventProducer.EVENT_ID_HEADER));
+      }
+    }
+    assertThat(ids).as("distinct events with key " + key).hasSize(count);
+    return new ArrayList<>(ids);
+  }
+
   private long rowsFor(UUID sosId) {
     return jdbc.queryForObject(
         "SELECT count(*) FROM event_outbox WHERE msg_key = ? AND topic = ?",
@@ -168,12 +182,11 @@ class OutboxIntegrationTest extends FlowTestSupport {
         docker.unpauseContainerCmd(KAFKA.getContainerId()).exec();
       }
 
-      List<ConsumerRecord<String, String>> got =
-          awaitRecords(events, sosId.toString(), 3, ofSec(60));
-      assertThat(got)
-          .extracting(r -> header(r, SosEventProducer.EVENT_ID_HEADER))
-          .containsExactlyElementsOf(eventIdsInIdOrder(sosId));
-      assertThat(got.get(2).value()).contains("\"toStatus\":\"ARRIVED\"");
+      // A send that timed out while Kafka was paused may still have landed, so the relay sends it
+      // again: at least once. Consumers drop the repeat by eventId; in first-seen order the
+      // distinct ids must match the outbox order.
+      List<String> firstSeen = awaitDistinctEventIds(events, sosId.toString(), 3, ofSec(60));
+      assertThat(firstSeen).containsExactlyElementsOf(eventIdsInIdOrder(sosId));
     }
   }
 

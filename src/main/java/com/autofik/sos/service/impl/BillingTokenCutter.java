@@ -197,10 +197,10 @@ public class BillingTokenCutter {
 
   /** Retries DUE cuts. One pod at a time; never inside a transaction. */
   @Scheduled(fixedDelayString = "${sos.billing.cut-sweep.interval-ms}")
-  @SchedulerLock(
-      name = "billingTokenCutSweep",
-      lockAtMostFor = "PT10M",
-      lockAtLeastFor = "${sos.billing.cut-sweep.interval-ms}")
+  // No lockAtLeastFor: ShedLock rejects one longer than lockAtMostFor, so an interval set above
+  // 10 minutes would break the sweep. Two pods running it back to back is harmless (state guards,
+  // same request id).
+  @SchedulerLock(name = "billingTokenCutSweep", lockAtMostFor = "PT10M")
   public void sweep() {
     if (!sweepEnabled || cuts == null) {
       return;
