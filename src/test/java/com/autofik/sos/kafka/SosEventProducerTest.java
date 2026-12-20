@@ -2,8 +2,10 @@ package com.autofik.sos.kafka;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.autofik.sos.config.KafkaConfig;
@@ -17,6 +19,7 @@ import com.autofik.sos.dto.event.SosCreatedEvent;
 import com.autofik.sos.dto.event.SosMediaUploadedEvent;
 import com.autofik.sos.dto.event.SosNotificationEvent;
 import com.autofik.sos.dto.event.SosStatusUpdatedEvent;
+import com.autofik.sos.kafka.producer.EventOutboxWriter;
 import com.autofik.sos.kafka.producer.SosEventProducer;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
@@ -36,6 +39,9 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionSynchronizationUtils;
 
 /**
  * Topic routing and keys. The key decides the partition, and per-SOS ordering only holds while
@@ -68,6 +74,72 @@ class SosEventProducerTest {
   private static UUID eventId(ProducerRecord<String, Object> r) {
     Header h = r.headers().lastHeader(SosEventProducer.EVENT_ID_HEADER);
     return h == null ? null : UUID.fromString(new String(h.value(), StandardCharsets.UTF_8));
+  }
+
+  // ── outbox routing ──────────────────────────────────────────────────────────
+
+  private SosEventProducer withOutbox(EventOutboxWriter writer) {
+    SosEventProducer p = new SosEventProducer(kafkaTemplate, meters, writer);
+    ReflectionTestUtils.setField(p, "outboxWriteEnabled", true);
+    return p;
+  }
+
+  @Test
+  void outboxOn_domainEventsAreWrittenToTheOutbox_notSentDirectly() {
+    EventOutboxWriter writer = mock(EventOutboxWriter.class);
+    SosEventProducer p = withOutbox(writer);
+    SosStatusUpdatedEvent status =
+        new SosStatusUpdatedEvent(sosId, other, other, null, null, LocalDateTime.now());
+    SosNotificationEvent fanOut =
+        new SosNotificationEvent("SOS_CREATED", null, "MECHANIC", sosId, "t", "b");
+
+    p.publishStatusUpdated(status);
+    p.publishNotification(fanOut);
+
+    verify(writer).write(KafkaConfig.TOPIC_SOS_STATUS_UPDATED, sosId.toString(), status);
+    verify(writer).write(KafkaConfig.TOPIC_SOS_NOTIFICATION, null, fanOut);
+    verifyNoInteractions(kafkaTemplate);
+    assertThat(meters.counter("sos.events.published", "kind", "status_updated").count())
+        .isEqualTo(1);
+  }
+
+  @Test
+  void outboxOn_gpsAndPushFailures_stillGoDirect() {
+    EventOutboxWriter writer = mock(EventOutboxWriter.class);
+    SosEventProducer p = withOutbox(writer);
+    MechanicLocationEvent location =
+        new MechanicLocationEvent(
+            sosId, other, 11.5, 104.9, OffsetDateTime.now(), null, null, null, null);
+    OneSignalPushFailedEvent failed =
+        new OneSignalPushFailedEvent(other, 500, "boom", LocalDateTime.now());
+
+    p.publishMechanicLocation(location);
+    p.publishOneSignalPushFailed(failed);
+
+    verifyNoInteractions(writer);
+    verify(kafkaTemplate)
+        .send(record(KafkaConfig.TOPIC_MECHANIC_LOCATION_UPDATED, sosId.toString(), location));
+    verify(kafkaTemplate).send(record(KafkaConfig.TOPIC_SOS_DLQ, other.toString(), failed));
+  }
+
+  @Test
+  void outboxOn_inATransaction_writesNow_butCountsOnlyAfterCommit() {
+    EventOutboxWriter writer = mock(EventOutboxWriter.class);
+    SosEventProducer p = withOutbox(writer);
+    BidCancelledEvent cancelled = new BidCancelledEvent(other, sosId, other, LocalDateTime.now());
+    TransactionSynchronizationManager.initSynchronization();
+    try {
+      p.publishBidCancelled(cancelled);
+
+      verify(writer).write(KafkaConfig.TOPIC_SOS_BID_CANCELLED, sosId.toString(), cancelled);
+      assertThat(meters.find("sos.events.published").counter()).isNull();
+
+      TransactionSynchronizationUtils.triggerAfterCommit();
+      assertThat(meters.counter("sos.events.published", "kind", "bid_cancelled").count())
+          .isEqualTo(1);
+    } finally {
+      TransactionSynchronizationManager.clearSynchronization();
+    }
   }
 
   @Test
