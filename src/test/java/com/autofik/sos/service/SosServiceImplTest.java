@@ -61,6 +61,9 @@ import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionSynchronizationUtils;
 
 @ExtendWith(MockitoExtension.class)
 class SosServiceImplTest {
@@ -3358,6 +3361,77 @@ class SosServiceImplTest {
     when(sosStatusHistoryRepository.findById(historyId)).thenReturn(Optional.of(history));
     when(userRepository.findById(userId)).thenReturn(Optional.of(user));
     lenient().when(sosMapper.toResponse(sos)).thenReturn(sosResponse);
+  }
+
+  // The ETA and offer-estimate caches are cleared only once the change commits: a rollback must not
+  // wipe a live ticket's cache, and a reader must not refill it from the state before the change.
+  private void inTransaction(Runnable body, boolean commit) {
+    TransactionSynchronizationManager.initSynchronization();
+    try {
+      body.run();
+      verify(routeEtaService, never()).clear(sosId);
+      verify(redisTemplate, never()).delete("sos:offer-eta:" + sosId);
+      if (commit) {
+        TransactionSynchronizationUtils.triggerAfterCommit();
+      } else {
+        TransactionSynchronizationUtils.invokeAfterCompletion(
+            TransactionSynchronizationManager.getSynchronizations(),
+            TransactionSynchronization.STATUS_ROLLED_BACK);
+      }
+    } finally {
+      TransactionSynchronizationManager.clearSynchronization();
+    }
+  }
+
+  @Test
+  void approveStatusChange_inATransaction_clearsTheCachesOnlyAfterCommit() {
+    SosRequest sos = sosAt(SosStatus.ON_THE_WAY);
+    SosStatusHistory h = waitingArrival(sos, 10);
+    stubCustomerAnswer(h, sos);
+    stubAssignedMechanic(sos);
+
+    inTransaction(
+        () ->
+            sosService.approveStatusChange(
+                new ApproveStatusChangeRequest(userId, historyId, ApprovedStatus.ACCEPTED)),
+        true);
+
+    verify(routeEtaService).clear(sosId);
+    verify(redisTemplate).delete("sos:offer-eta:" + sosId);
+  }
+
+  @Test
+  void cancel_inATransaction_clearsTheCachesOnlyAfterCommit() {
+    when(sosRequestRepository.findById(sosId)).thenReturn(Optional.of(pendingSos));
+    when(sosRequestRepository.save(pendingSos)).thenReturn(pendingSos);
+    when(sosMapper.toResponse(pendingSos)).thenReturn(sosResponse);
+
+    inTransaction(() -> sosService.cancel(sosId, userId), true);
+
+    verify(routeEtaService).clear(sosId);
+    verify(redisTemplate).delete("sos:offer-eta:" + sosId);
+  }
+
+  @Test
+  void cancel_rolledBack_leavesTheCachesAlone() {
+    when(sosRequestRepository.findById(sosId)).thenReturn(Optional.of(pendingSos));
+    when(sosRequestRepository.save(pendingSos)).thenReturn(pendingSos);
+    when(sosMapper.toResponse(pendingSos)).thenReturn(sosResponse);
+
+    inTransaction(() -> sosService.cancel(sosId, userId), false);
+
+    verify(routeEtaService, never()).clear(sosId);
+    verify(redisTemplate, never()).delete("sos:offer-eta:" + sosId);
+  }
+
+  @Test
+  void reportCustomerNoShow_inATransaction_clearsTheCachesOnlyAfterCommit() {
+    arrivedForNoShow(11);
+
+    inTransaction(() -> sosService.reportCustomerNoShow(sosId, mechanicId), true);
+
+    verify(routeEtaService).clear(sosId);
+    verify(redisTemplate).delete("sos:offer-eta:" + sosId);
   }
 
   @Test
