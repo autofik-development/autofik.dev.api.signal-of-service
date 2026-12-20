@@ -13,6 +13,7 @@ import com.autofik.sos.dto.event.SosNotificationEvent;
 import com.autofik.sos.kafka.consumer.MechanicLocationConsumer;
 import com.autofik.sos.kafka.consumer.NotificationConsumer;
 import com.autofik.sos.kafka.consumer.SosMediaUploadedConsumer;
+import com.autofik.sos.redis.UserFrameRelay;
 import com.autofik.sos.service.OneSignalService;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
@@ -34,18 +35,18 @@ import org.springframework.messaging.simp.SimpMessagingTemplate;
 class KafkaConsumerFuzzTest {
 
   private final SimpMessagingTemplate messagingTemplate = mock(SimpMessagingTemplate.class);
+  private final UserFrameRelay frameRelay = mock(UserFrameRelay.class);
   private final OneSignalService oneSignalService = mock(OneSignalService.class);
 
   private final MechanicLocationConsumer locationConsumer =
       new MechanicLocationConsumer(messagingTemplate);
   private final NotificationConsumer notificationConsumer =
       new NotificationConsumer(oneSignalService, Runnable::run);
-  private final SosMediaUploadedConsumer mediaConsumer =
-      new SosMediaUploadedConsumer(messagingTemplate);
+  private final SosMediaUploadedConsumer mediaConsumer = new SosMediaUploadedConsumer(frameRelay);
 
   @BeforeTry
   void resetMocks() {
-    reset(messagingTemplate, oneSignalService);
+    reset(messagingTemplate, frameRelay, oneSignalService);
   }
 
   @Property(seed = Fuzz.SEED)
@@ -67,7 +68,7 @@ class KafkaConsumerFuzzTest {
           .when(oneSignalService)
           .send(any(), any(), any(), any(), any());
     }
-    assertThatCode(() -> notificationConsumer.consume(event, "sos.notification", 0, 0L, 0L))
+    assertThatCode(() -> notificationConsumer.consume(event, "sos.notification", 0, 0L, 0L, null))
         .doesNotThrowAnyException();
   }
 
@@ -76,8 +77,8 @@ class KafkaConsumerFuzzTest {
       @ForAll("mediaEvents") SosMediaUploadedEvent event, @ForAll boolean brokerDown) {
     if (brokerDown) {
       doThrow(new IllegalStateException("broker down"))
-          .when(messagingTemplate)
-          .convertAndSend(anyString(), any(Object.class));
+          .when(frameRelay)
+          .sendToTopic(anyString(), any(Object.class));
     }
     assertThatCode(() -> mediaConsumer.consume(event)).doesNotThrowAnyException();
   }

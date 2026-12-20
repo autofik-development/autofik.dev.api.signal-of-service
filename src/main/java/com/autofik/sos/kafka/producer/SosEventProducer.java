@@ -13,8 +13,11 @@ import com.autofik.sos.dto.event.SosNotificationEvent;
 import com.autofik.sos.dto.event.SosStatusUpdatedEvent;
 import com.autofik.sos.util.AfterCommit;
 import io.micrometer.core.instrument.MeterRegistry;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 
@@ -43,10 +46,20 @@ public class SosEventProducer {
     meters.counter(name, tagKey, tagValue).increment();
   }
 
+  /**
+   * Record header naming one publish. A redelivered record keeps it, so a consumer can drop a
+   * repeat by it; the JSON value, the key and the type header are unchanged.
+   */
+  public static final String EVENT_ID_HEADER = "eventId";
+
   /** Sends and counts; a send that fails is counted by topic and logged, never thrown. */
   private void send(String topic, String key, Object event, String kind) {
     count("sos.events.published", "kind", kind);
-    var result = kafkaTemplate.send(topic, key, event);
+    ProducerRecord<String, Object> record = new ProducerRecord<>(topic, key, event);
+    record
+        .headers()
+        .add(EVENT_ID_HEADER, UUID.randomUUID().toString().getBytes(StandardCharsets.UTF_8));
+    var result = kafkaTemplate.send(record);
     if (result != null) {
       result.whenComplete(
           (ok, error) -> {

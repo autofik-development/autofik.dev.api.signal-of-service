@@ -24,6 +24,10 @@ import tools.jackson.databind.util.RawValue;
  * published once on a Redis channel, every pod receives it, and each delivers to the sockets it
  * has. The pod without that user's socket drops it.
  *
+ * <p>{@link #sendToTopic} does the same for a {@code /topic} frame sent from code that runs on one
+ * pod only, such as a Kafka listener in the shared consumer group: every pod delivers it to its own
+ * subscribers.
+ *
  * <p>Redis down falls back to a local send, which is the old single-pod behaviour. Frames go out in
  * the order Redis receives them (single dispatch thread, see {@code UserFrameRelayConfig}).
  */
@@ -33,6 +37,7 @@ public class UserFrameRelay implements BeanPostProcessor, MessageListener {
 
   public static final String CHANNEL = "sos:user-frame";
 
+  // user is null for a topic frame.
   private record Frame(String user, String destination, String json) {}
 
   // Providers, not beans: a BeanPostProcessor is created before the rest of the context, and must
@@ -77,6 +82,13 @@ public class UserFrameRelay implements BeanPostProcessor, MessageListener {
     return proxy.getProxy();
   }
 
+  /** Sends a topic frame to its subscribers on every pod. */
+  public void sendToTopic(String destination, Object payload) {
+    if (!publish(local, null, destination, payload)) {
+      local.convertAndSend(destination, payload);
+    }
+  }
+
   /** True when the frame is on Redis; false means the caller must send it locally. */
   private boolean publish(
       SimpMessagingTemplate template, String user, String destination, Object payload) {
@@ -109,7 +121,12 @@ public class UserFrameRelay implements BeanPostProcessor, MessageListener {
     try {
       Frame frame = mapper.getObject().readValue(message.getBody(), Frame.class);
       // RawValue: the JSON is already built, so the converter must write it as is, not as a string.
-      local.convertAndSendToUser(frame.user(), frame.destination(), new RawValue(frame.json()));
+      RawValue body = new RawValue(frame.json());
+      if (frame.user() == null) {
+        local.convertAndSend(frame.destination(), body);
+      } else {
+        local.convertAndSendToUser(frame.user(), frame.destination(), body);
+      }
     } catch (Exception e) {
       log.error("Failed to deliver a relayed user frame: {}", e.toString());
     }

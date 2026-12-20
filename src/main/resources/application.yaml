@@ -349,6 +349,10 @@ sos:
   expiry:
     # How often the safety-net sweep looks for tickets whose expiry timer was lost.
     sweep-interval-ms: ${SOS_EXPIRY_SWEEP_INTERVAL_MS}
+  notification:
+    # Push idempotency key from the record's eventId header instead of its offset. Default off
+    # (in-file default, no .env key needed): turn on only once every pod sends the header.
+    event-id-push-key: ${SOS_NOTIFICATION_EVENT_ID_PUSH_KEY:false}
   scheduler:
     # Threads for the timers (bidding expiry, sweeps).
     pool-size: ${SOS_SCHEDULER_POOL_SIZE}

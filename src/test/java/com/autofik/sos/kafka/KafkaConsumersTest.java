@@ -18,7 +18,9 @@ import com.autofik.sos.dto.event.SosMediaUploadedEvent;
 import com.autofik.sos.dto.event.SosNotificationEvent;
 import com.autofik.sos.kafka.consumer.NotificationConsumer;
 import com.autofik.sos.kafka.consumer.SosMediaUploadedConsumer;
+import com.autofik.sos.redis.UserFrameRelay;
 import com.autofik.sos.service.OneSignalService;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -31,7 +33,6 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.messaging.simp.SimpMessagingTemplate;
 
 /**
  * The two consumers that had no direct test. Both must never throw: a throw makes the container
@@ -55,7 +56,7 @@ class KafkaConsumersTest {
 
     /** Delivers the event as the next record on partition 0, as the listener container would. */
     void consume(NotificationConsumer target, SosNotificationEvent event) {
-      target.consume(event, TOPIC, 0, nextOffset++, TIMESTAMP);
+      target.consume(event, TOPIC, 0, nextOffset++, TIMESTAMP, null);
     }
 
     @BeforeEach
@@ -106,8 +107,8 @@ class KafkaConsumersTest {
     void redeliveredRecord_sendsTheSameIdempotencyKey() {
       SosNotificationEvent event =
           new SosNotificationEvent("BID_ACCEPTED", RECIPIENT, "USER", SOS, "t", "b");
-      consumer.consume(event, TOPIC, 2, 41L, TIMESTAMP);
-      consumer.consume(event, TOPIC, 2, 41L, TIMESTAMP);
+      consumer.consume(event, TOPIC, 2, 41L, TIMESTAMP, null);
+      consumer.consume(event, TOPIC, 2, 41L, TIMESTAMP, null);
 
       ArgumentCaptor<UUID> keys = ArgumentCaptor.forClass(UUID.class);
       verify(oneSignal, times(2))
@@ -115,16 +116,84 @@ class KafkaConsumersTest {
       assertThat(keys.getAllValues().get(0)).isNotNull().isEqualTo(keys.getAllValues().get(1));
     }
 
+    /** Today's key: topic, partition, offset and timestamp (see NotificationConsumer#pushKey). */
+    private static UUID offsetKey(String topic, int partition, long offset, long timestamp) {
+      return UUID.nameUUIDFromBytes(
+          (topic + ":" + partition + ":" + offset + ":" + timestamp)
+              .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    private static byte[] header(String v) {
+      return v.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    /**
+     * The same event resent as a new record (new offset, as the outbox relay may do) keeps its
+     * eventId, so with the flag on both pushes carry one key and OneSignal drops the repeat.
+     */
+    @Test
+    void sameEventIdOnTwoRecords_sendsTheSameKey_whenTheFlagIsOn() {
+      NotificationConsumer keyed =
+          new NotificationConsumer(oneSignal, Runnable::run, true, new SimpleMeterRegistry());
+      SosNotificationEvent event =
+          new SosNotificationEvent("BID_ACCEPTED", RECIPIENT, "USER", SOS, "t", "b");
+      UUID eventId = UUID.randomUUID();
+      keyed.consume(event, TOPIC, 0, 7L, TIMESTAMP, header(eventId.toString()));
+      keyed.consume(event, TOPIC, 1, 99L, TIMESTAMP + 5_000, header(eventId.toString()));
+
+      ArgumentCaptor<UUID> keys = ArgumentCaptor.forClass(UUID.class);
+      verify(oneSignal, times(2))
+          .send(eq(RECIPIENT), anyString(), anyString(), anyMap(), keys.capture());
+      assertThat(keys.getAllValues()).containsOnly(eventId);
+    }
+
+    @Test
+    void flagOff_ignoresTheHeader_andKeysByOffset() {
+      SosNotificationEvent event =
+          new SosNotificationEvent("BID_ACCEPTED", RECIPIENT, "USER", SOS, "t", "b");
+      UUID eventId = UUID.randomUUID();
+      consumer.consume(event, TOPIC, 2, 41L, TIMESTAMP, header(eventId.toString()));
+
+      verify(oneSignal)
+          .send(
+              eq(RECIPIENT),
+              anyString(),
+              anyString(),
+              anyMap(),
+              eq(offsetKey(TOPIC, 2, 41L, TIMESTAMP)));
+    }
+
+    @Test
+    void flagOn_missingOrMalformedHeader_fallsBackToTheOffsetKey_andCountsTheSource() {
+      SimpleMeterRegistry meters = new SimpleMeterRegistry();
+      NotificationConsumer keyed = new NotificationConsumer(oneSignal, Runnable::run, true, meters);
+      SosNotificationEvent event =
+          new SosNotificationEvent("BID_ACCEPTED", RECIPIENT, "USER", SOS, "t", "b");
+      keyed.consume(event, TOPIC, 0, 1L, TIMESTAMP, null);
+      keyed.consume(event, TOPIC, 0, 2L, TIMESTAMP, header("not-a-uuid"));
+      keyed.consume(event, TOPIC, 0, 3L, TIMESTAMP, header(UUID.randomUUID().toString()));
+
+      ArgumentCaptor<UUID> keys = ArgumentCaptor.forClass(UUID.class);
+      verify(oneSignal, times(3))
+          .send(eq(RECIPIENT), anyString(), anyString(), anyMap(), keys.capture());
+      assertThat(keys.getAllValues().subList(0, 2))
+          .containsExactly(offsetKey(TOPIC, 0, 1L, TIMESTAMP), offsetKey(TOPIC, 0, 2L, TIMESTAMP));
+      assertThat(meters.counter("sos.notification.push.key", "source", "offset").count())
+          .isEqualTo(2);
+      assertThat(meters.counter("sos.notification.push.key", "source", "event_id").count())
+          .isEqualTo(1);
+    }
+
     /** Two different records with the same content are two real notifications. */
     @Test
     void differentRecords_sendDifferentKeys() {
       SosNotificationEvent event =
           new SosNotificationEvent("BID_RECEIVED", RECIPIENT, "USER", SOS, "t", "b");
-      consumer.consume(event, TOPIC, 0, 7L, TIMESTAMP);
-      consumer.consume(event, TOPIC, 0, 8L, TIMESTAMP);
-      consumer.consume(event, TOPIC, 1, 7L, TIMESTAMP);
+      consumer.consume(event, TOPIC, 0, 7L, TIMESTAMP, null);
+      consumer.consume(event, TOPIC, 0, 8L, TIMESTAMP, null);
+      consumer.consume(event, TOPIC, 1, 7L, TIMESTAMP, null);
       // Same offset after the topic was recreated: the new record has a later timestamp.
-      consumer.consume(event, TOPIC, 0, 7L, TIMESTAMP + 60_000);
+      consumer.consume(event, TOPIC, 0, 7L, TIMESTAMP + 60_000, null);
 
       ArgumentCaptor<UUID> keys = ArgumentCaptor.forClass(UUID.class);
       verify(oneSignal, times(4))
@@ -158,7 +227,8 @@ class KafkaConsumersTest {
               })
           .when(oneSignal)
           .send(any(), anyString(), anyString(), anyMap(), any());
-      NotificationConsumer pooled = new NotificationConsumer(oneSignal, 8, 100);
+      NotificationConsumer pooled =
+          new NotificationConsumer(oneSignal, 8, 100, false, new SimpleMeterRegistry());
       try {
         long start = System.nanoTime();
         for (int i = 0; i < 16; i++) {
@@ -185,7 +255,8 @@ class KafkaConsumersTest {
               })
           .when(oneSignal)
           .send(any(), anyString(), anyString(), anyMap(), any());
-      NotificationConsumer tiny = new NotificationConsumer(oneSignal, 1, 1);
+      NotificationConsumer tiny =
+          new NotificationConsumer(oneSignal, 1, 1, false, new SimpleMeterRegistry());
       try {
         for (int i = 0; i < 10; i++) {
           assertThatCode(
@@ -222,7 +293,7 @@ class KafkaConsumersTest {
   @ExtendWith(MockitoExtension.class)
   class MediaUploaded {
 
-    @Mock SimpMessagingTemplate messagingTemplate;
+    @Mock UserFrameRelay frameRelay;
     @InjectMocks SosMediaUploadedConsumer consumer;
 
     private final SosMediaUploadedEvent event =
@@ -231,20 +302,20 @@ class KafkaConsumersTest {
     @Test
     void relaysToThePerSosMediaTopic() {
       consumer.consume(event);
-      verify(messagingTemplate).convertAndSend("/topic/sos/" + SOS + "/media", event);
+      verify(frameRelay).sendToTopic("/topic/sos/" + SOS + "/media", event);
     }
 
     @Test
     void nullRecord_isIgnored() {
       consumer.consume(null);
-      verifyNoInteractions(messagingTemplate);
+      verifyNoInteractions(frameRelay);
     }
 
     @Test
     void brokerFailure_isSwallowed() {
       doThrow(new IllegalStateException("broker down"))
-          .when(messagingTemplate)
-          .convertAndSend(anyString(), any(Object.class));
+          .when(frameRelay)
+          .sendToTopic(anyString(), any(Object.class));
       assertThatCode(() -> consumer.consume(event)).doesNotThrowAnyException();
     }
   }

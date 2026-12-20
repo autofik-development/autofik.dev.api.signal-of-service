@@ -2,7 +2,10 @@ package com.autofik.sos.kafka.consumer;
 
 import com.autofik.sos.config.KafkaConfig;
 import com.autofik.sos.dto.event.SosNotificationEvent;
+import com.autofik.sos.kafka.producer.SosEventProducer;
 import com.autofik.sos.service.OneSignalService;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.annotation.PreDestroy;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
@@ -40,12 +43,21 @@ public class NotificationConsumer {
   private final Executor pushExecutor;
   private final ThreadPoolTaskExecutor ownedPool;
 
+  // Off until every pod sends the eventId header: a record redelivered across an old and a new pod
+  // mid-rollout would otherwise get two different keys, and OneSignal would push it twice.
+  private final boolean eventIdPushKey;
+  private final MeterRegistry meters;
+
   @Autowired
   public NotificationConsumer(
       OneSignalService oneSignalService,
       @Value("${onesignal.push-threads}") int pushThreads,
-      @Value("${onesignal.push-queue-capacity}") int queueCapacity) {
+      @Value("${onesignal.push-queue-capacity}") int queueCapacity,
+      @Value("${sos.notification.event-id-push-key}") boolean eventIdPushKey,
+      MeterRegistry meters) {
     this.oneSignalService = oneSignalService;
+    this.eventIdPushKey = eventIdPushKey;
+    this.meters = meters;
     ThreadPoolTaskExecutor pool = new ThreadPoolTaskExecutor();
     pool.setThreadNamePrefix("onesignal-push-");
     pool.setCorePoolSize(pushThreads);
@@ -62,9 +74,20 @@ public class NotificationConsumer {
 
   /** Tests pass {@code Runnable::run} to send on the calling thread. */
   public NotificationConsumer(OneSignalService oneSignalService, Executor pushExecutor) {
+    this(oneSignalService, pushExecutor, false, new SimpleMeterRegistry());
+  }
+
+  /** Tests: as above, with the eventId push key switched on or off. */
+  public NotificationConsumer(
+      OneSignalService oneSignalService,
+      Executor pushExecutor,
+      boolean eventIdPushKey,
+      MeterRegistry meters) {
     this.oneSignalService = oneSignalService;
     this.pushExecutor = pushExecutor;
     this.ownedPool = null;
+    this.eventIdPushKey = eventIdPushKey;
+    this.meters = meters;
   }
 
   /**
@@ -77,6 +100,25 @@ public class NotificationConsumer {
     return UUID.nameUUIDFromBytes(
         (topic + ":" + partition + ":" + offset + ":" + timestamp)
             .getBytes(StandardCharsets.UTF_8));
+  }
+
+  /**
+   * The push's idempotency key. With the flag on, a record carrying a valid {@code eventId} header
+   * is keyed by it, so the same event resent as a new record (new offset) still gets the same key;
+   * otherwise the topic/partition/offset key above. A malformed header falls back to that key.
+   */
+  UUID keyFor(byte[] eventId, String topic, int partition, long offset, long timestamp) {
+    if (eventIdPushKey && eventId != null) {
+      try {
+        UUID key = UUID.fromString(new String(eventId, StandardCharsets.UTF_8));
+        meters.counter("sos.notification.push.key", "source", "event_id").increment();
+        return key;
+      } catch (IllegalArgumentException e) {
+        log.warn("Ignoring malformed eventId header on {}-{}@{}", topic, partition, offset);
+      }
+    }
+    meters.counter("sos.notification.push.key", "source", "offset").increment();
+    return pushKey(topic, partition, offset, timestamp);
   }
 
   @PreDestroy
@@ -100,14 +142,15 @@ public class NotificationConsumer {
       @Header(KafkaHeaders.RECEIVED_TOPIC) String topic,
       @Header(KafkaHeaders.RECEIVED_PARTITION) int partition,
       @Header(KafkaHeaders.OFFSET) long offset,
-      @Header(KafkaHeaders.RECEIVED_TIMESTAMP) long timestamp) {
+      @Header(KafkaHeaders.RECEIVED_TIMESTAMP) long timestamp,
+      @Header(name = SosEventProducer.EVENT_ID_HEADER, required = false) byte[] eventId) {
     // A null record (tombstone, or a payload that failed to deserialize) has nothing to relay.
     // Throwing here would only make the container retry the same record.
     if (event == null) {
       log.warn("Ignoring null notification record");
       return;
     }
-    UUID key = pushKey(topic, partition, offset, timestamp);
+    UUID key = keyFor(eventId, topic, partition, offset, timestamp);
     // One push, same content, many recipients (e.g. every runner-up when a bid is accepted).
     if (event.recipientIds() != null && !event.recipientIds().isEmpty()) {
       Map<String, String> data = Map.of("type", event.type(), "sosId", event.sosId().toString());
