@@ -349,6 +349,18 @@ sos:
   expiry:
     # How often the safety-net sweep looks for tickets whose expiry timer was lost.
     sweep-interval-ms: ${SOS_EXPIRY_SWEEP_INTERVAL_MS}
+  billing:
+    # Billing token ledger (V11): completions record their two cuts in billing_token_cut and a
+    # sweep retries them. In-file defaults (no .env key needed); off keeps the old after-commit path.
+    cut-ledger:
+      enabled: ${SOS_BILLING_CUT_LEDGER_ENABLED:false}
+    cut-sweep:
+      enabled: ${SOS_BILLING_CUT_SWEEP_ENABLED:false}
+      interval-ms: ${SOS_BILLING_CUT_SWEEP_INTERVAL_MS:60000}
+    # A cut still not made after this long is marked GAVE_UP (logged, counted) instead of retried.
+    # Must stay well under Billing's requestId dedup window (unknown yet; 6 h is far below the usual
+    # 24 h), so a retry can never land after Billing has forgotten an earlier, hidden success.
+    cut-max-age: ${SOS_BILLING_CUT_MAX_AGE:PT6H}
   notification:
     # Push idempotency key from the record's eventId header instead of its offset. Default off
     # (in-file default, no .env key needed): turn on only once every pod sends the header.

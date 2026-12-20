@@ -1084,8 +1084,8 @@ public class SosServiceImpl implements SosService {
         sos.setJobCompletedAt(LocalDateTime.now());
         UUID customerId = sos.getUser().getUserId();
         UUID workedBy = history.getProposedBy().getMechanicId();
-        AfterCommit.run(
-            () -> billingTokenCutter.consumeAsync(sos.getSosId(), customerId, workedBy));
+        // In this transaction: the ledger rows commit with COMPLETED (see BillingTokenCutter).
+        billingTokenCutter.onCompleted(sos.getSosId(), customerId, workedBy);
       }
       sosRequestRepository.save(sos);
       // After commit: a rollback must not wipe a live ticket's cache, and a reader must not refill

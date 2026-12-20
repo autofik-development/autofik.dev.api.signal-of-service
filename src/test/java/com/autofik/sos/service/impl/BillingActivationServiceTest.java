@@ -38,6 +38,26 @@ class BillingActivationServiceTest {
   }
 
   @Test
+  void billingState_saysOffWhenDisabled_activeOrNotFromMedusa_andUnknownWhenMedusaFails() {
+    config.setEnabled(false);
+    assertThat(service.billingState()).contains(false);
+
+    config.setEnabled(true);
+    service.clearCache();
+    when(medusa.fetchAppVersion()).thenReturn(new AppReleaseStatus(0, 0));
+    assertThat(service.billingState()).contains(true);
+
+    service.clearCache();
+    when(medusa.fetchAppVersion()).thenReturn(new AppReleaseStatus(1, 0));
+    assertThat(service.billingState()).contains(false);
+
+    service.clearCache();
+    when(medusa.fetchAppVersion()).thenThrow(new IllegalStateException("medusa down"));
+    assertThat(service.billingState()).isEmpty();
+    assertThat(service.isBillingActive()).as("old callers still fail open").isFalse();
+  }
+
+  @Test
   void bothZero_enablesBilling() {
     when(medusa.fetchAppVersion()).thenReturn(new AppReleaseStatus(0, 0));
 

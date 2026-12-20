@@ -7,6 +7,7 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.Ticker;
 import java.time.Duration;
+import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -48,14 +49,22 @@ public class BillingActivationService {
   }
 
   public boolean isBillingActive() {
+    return billingState().orElse(false);
+  }
+
+  /**
+   * Like {@link #isBillingActive()}, but says when the answer is not known: empty when Medusa could
+   * not be asked. A token cut must wait for an answer rather than treat that as "billing off".
+   */
+  public Optional<Boolean> billingState() {
     if (!billingConfig.isEnabled()) {
-      return false;
+      return Optional.of(false);
     }
     AppReleaseStatus status = cache.get(CACHE_KEY, key -> fetchQuietly());
     if (status == null) {
-      return false;
+      return Optional.empty();
     }
-    return status.isBillingActive();
+    return Optional.of(status.isBillingActive());
   }
 
   /** Clears the cached app-version entry (used in tests when flipping flags between cases). */
