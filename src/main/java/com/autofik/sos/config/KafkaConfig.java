@@ -79,7 +79,7 @@ public class KafkaConfig {
   // LocalDateTime as an array [2026,10,4,10,0,5] and an OffsetDateTime as an epoch decimal, which
   // every other service reading these topics would have to special-case. Reading is unchanged: the
   // module still accepts arrays and epoch numbers, so records already on a topic keep working.
-  private static ObjectMapper kafkaObjectMapper() {
+  public static ObjectMapper kafkaObjectMapper() {
     return new ObjectMapper()
         .registerModule(new JavaTimeModule())
         .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);

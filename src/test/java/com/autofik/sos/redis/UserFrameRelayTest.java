@@ -125,6 +125,40 @@ class UserFrameRelayTest {
   }
 
   @Test
+  void topicFrame_goesToRedisOnce_andEveryPodDeliversItToItsSubscribers() {
+    relay.sendToTopic("/topic/sos/1/media", Map.of("type", "X"));
+
+    ArgumentCaptor<String> published = ArgumentCaptor.forClass(String.class);
+    verify(redis).convertAndSend(eq(UserFrameRelay.CHANNEL), published.capture());
+    verify(channel, never()).send(any());
+
+    relay.onMessage(
+        new DefaultMessage(
+            UserFrameRelay.CHANNEL.getBytes(StandardCharsets.UTF_8),
+            published.getValue().getBytes(StandardCharsets.UTF_8)),
+        null);
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<Message<?>> sent = ArgumentCaptor.forClass(Message.class);
+    verify(channel).send(sent.capture());
+    assertThat(sent.getValue().getHeaders().get("simpDestination")).isEqualTo("/topic/sos/1/media");
+    Object payload = sent.getValue().getPayload();
+    String json =
+        payload instanceof byte[] b ? new String(b, StandardCharsets.UTF_8) : payload.toString();
+    assertThat(json).isEqualTo("{\"type\":\"X\"}");
+  }
+
+  @Test
+  void topicFrame_redisDown_sendsLocally() {
+    gate.markDown();
+
+    relay.sendToTopic("/topic/sos/1/media", Map.of("type", "X"));
+
+    verify(redis, never()).convertAndSend(any(String.class), any(String.class));
+    verify(channel).send(any());
+  }
+
+  @Test
   void relayedFrame_isDeliveredToTheLocalUser_asTheSameJson() {
     proxied.convertAndSendToUser("u1", "/queue/sos-updates", Map.of("type", "X"));
     ArgumentCaptor<String> published = ArgumentCaptor.forClass(String.class);

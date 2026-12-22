@@ -349,6 +349,31 @@ sos:
   expiry:
     # How often the safety-net sweep looks for tickets whose expiry timer was lost.
     sweep-interval-ms: ${SOS_EXPIRY_SWEEP_INTERVAL_MS}
+  billing:
+    # Billing token ledger (V11): completions record their two cuts in billing_token_cut and a
+    # sweep retries them. In-file defaults (no .env key needed); off keeps the old after-commit path.
+    cut-ledger:
+      enabled: ${SOS_BILLING_CUT_LEDGER_ENABLED:false}
+    cut-sweep:
+      enabled: ${SOS_BILLING_CUT_SWEEP_ENABLED:false}
+      interval-ms: ${SOS_BILLING_CUT_SWEEP_INTERVAL_MS:60000}
+    # A cut still not made after this long is marked GAVE_UP (logged, counted) instead of retried.
+    # Must stay well under Billing's requestId dedup window (unknown yet; 6 h is far below the usual
+    # 24 h), so a retry can never land after Billing has forgotten an earlier, hidden success.
+    cut-max-age: ${SOS_BILLING_CUT_MAX_AGE:PT6H}
+  outbox:
+    # Kafka events through event_outbox (V12) instead of a direct send after commit. In-file
+    # defaults (no .env key needed). write-enabled is the kill switch: off = the old direct send.
+    write-enabled: ${SOS_OUTBOX_WRITE_ENABLED:false}
+    # The relay also runs whenever write-enabled is on. Keep this on after turning write off,
+    # until sos.outbox.pending reaches 0, so rows already written are still sent.
+    relay-enabled: ${SOS_OUTBOX_RELAY_ENABLED:false}
+    poll-interval-ms: ${SOS_OUTBOX_POLL_INTERVAL_MS:200}
+    cleanup-cron: "${SOS_OUTBOX_CLEANUP_CRON:0 15 3 * * *}"
+  notification:
+    # Push idempotency key from the record's eventId header instead of its offset. Default off
+    # (in-file default, no .env key needed): turn on only once every pod sends the header.
+    event-id-push-key: ${SOS_NOTIFICATION_EVENT_ID_PUSH_KEY:false}
   scheduler:
     # Threads for the timers (bidding expiry, sweeps).
     pool-size: ${SOS_SCHEDULER_POOL_SIZE}

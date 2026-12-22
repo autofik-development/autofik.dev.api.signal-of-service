@@ -23,26 +23,28 @@ class NotificationConsumerBranchesTest {
 
   @Test
   void ownedPoolIsShutDown_andAPlainExecutorHasNothingToShutDown() {
-    new NotificationConsumer(push, 1, 1).shutdown();
+    new NotificationConsumer(
+            push, 1, 1, false, new io.micrometer.core.instrument.simple.SimpleMeterRegistry())
+        .shutdown();
     new NotificationConsumer(push, Runnable::run).shutdown();
   }
 
   @Test
   void nullTombstone_isIgnored() {
-    new NotificationConsumer(push, Runnable::run).consume(null, "t", 0, 0L, 0L);
+    new NotificationConsumer(push, Runnable::run).consume(null, "t", 0, 0L, 0L, null);
     verify(push, never()).sendToMany(any(), any(), any(), any(), any());
   }
 
   @Test
   void anEmptyRecipientList_fallsBackToTheSingleRecipient() {
     new NotificationConsumer(push, Runnable::run)
-        .consume(event(UUID.randomUUID(), List.of()), "t", 0, 0L, 0L);
+        .consume(event(UUID.randomUUID(), List.of()), "t", 0, 0L, 0L, null);
     verify(push, never()).sendToMany(any(), any(), any(), any(), any());
   }
 
   @Test
   void aFanOutWithNobodyNamed_sendsNothing() {
-    new NotificationConsumer(push, Runnable::run).consume(event(null, null), "t", 0, 0L, 0L);
+    new NotificationConsumer(push, Runnable::run).consume(event(null, null), "t", 0, 0L, 0L, null);
     verify(push, never()).sendToMany(any(), any(), any(), any(), any());
   }
 }

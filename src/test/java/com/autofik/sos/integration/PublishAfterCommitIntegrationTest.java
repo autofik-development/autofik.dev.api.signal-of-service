@@ -7,9 +7,11 @@ import com.autofik.sos.domain.entity.Mechanic;
 import com.autofik.sos.dto.event.SosNotificationEvent;
 import com.autofik.sos.kafka.producer.SosEventProducer;
 import com.autofik.sos.util.AfterCommit;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -90,6 +92,36 @@ class PublishAfterCommitIntegrationTest extends FlowTestSupport {
       assertThat(frames.next(Duration.ofSeconds(1))).as("second frame").isNull();
     }
     session.disconnect();
+  }
+
+  /**
+   * The eventId header is added; the key, the JSON value and the (absent) type header are
+   * unchanged.
+   */
+  @Test
+  void aPublishedRecord_carriesAnEventIdHeader_andTheSameKeyValueAndTypeHeader() {
+    Mechanic m = newMechanic(11.5564, 104.9282);
+    UUID sosId = UUID.randomUUID();
+    try (KafkaConsumer<String, String> events = tap(NOTIFICATION_TOPIC)) {
+      producer.publishNotification(
+          new SosNotificationEvent(
+              "EVENT_ID_PROBE", m.getMechanicId(), "MECHANIC", sosId, "probe", "probe"));
+
+      ConsumerRecord<String, String> rec =
+          awaitRecord(events, m.getMechanicId().toString(), Duration.ofSeconds(30));
+      assertThat(rec.key()).isEqualTo(m.getMechanicId().toString());
+      assertThat(rec.value()).contains("EVENT_ID_PROBE").contains(sosId.toString());
+      // spring.json.add.type.headers is false: records never carried a type header, and still
+      // don't.
+      assertThat(rec.headers().lastHeader("__TypeId__")).isNull();
+      assertThat(UUID.fromString(header(rec, SosEventProducer.EVENT_ID_HEADER))).isNotNull();
+    }
+  }
+
+  private static String header(ConsumerRecord<String, String> rec, String name) {
+    var h = rec.headers().lastHeader(name);
+    assertThat(h).as("header " + name).isNotNull();
+    return new String(h.value(), StandardCharsets.UTF_8);
   }
 
   @Test

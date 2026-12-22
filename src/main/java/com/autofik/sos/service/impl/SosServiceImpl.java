@@ -1084,12 +1084,18 @@ public class SosServiceImpl implements SosService {
         sos.setJobCompletedAt(LocalDateTime.now());
         UUID customerId = sos.getUser().getUserId();
         UUID workedBy = history.getProposedBy().getMechanicId();
-        AfterCommit.run(
-            () -> billingTokenCutter.consumeAsync(sos.getSosId(), customerId, workedBy));
+        // In this transaction: the ledger rows commit with COMPLETED (see BillingTokenCutter).
+        billingTokenCutter.onCompleted(sos.getSosId(), customerId, workedBy);
       }
       sosRequestRepository.save(sos);
-      routeEtaService.clear(sos.getSosId()); // COMPLETED — no drive left to count down
-      clearOfferEstimates(sos.getSosId());
+      // After commit: a rollback must not wipe a live ticket's cache, and a reader must not refill
+      // it from the state before this change. COMPLETED: no drive left to count down.
+      UUID decidedSosId = sos.getSosId();
+      AfterCommit.run(
+          () -> {
+            routeEtaService.clear(decidedSosId);
+            clearOfferEstimates(decidedSosId);
+          });
 
       UUID mechanicId = history.getProposedBy().getMechanicId();
       SosStatusUpdatedEvent statusEvent =
@@ -1344,8 +1350,12 @@ public class SosServiceImpl implements SosService {
     }
     sos.setStatus(SosStatus.CANCELLED);
     sosRequestRepository.save(sos);
-    routeEtaService.clear(sosId); // job is over — drop any countdown still cached
-    clearOfferEstimates(sosId);
+    // Job is over: drop any countdown still cached, once the cancel has committed.
+    AfterCommit.run(
+        () -> {
+          routeEtaService.clear(sosId);
+          clearOfferEstimates(sosId);
+        });
 
     // Requests the mechanic made and the customer has not answered end with the ticket. Closing
     // them under this lock is what lets a concurrent approveStatusChange, which re-reads the row
@@ -1437,8 +1447,11 @@ public class SosServiceImpl implements SosService {
 
     sos.setStatus(SosStatus.CANCELLED);
     sosRequestRepository.save(sos);
-    routeEtaService.clear(sosId);
-    clearOfferEstimates(sosId);
+    AfterCommit.run(
+        () -> {
+          routeEtaService.clear(sosId);
+          clearOfferEstimates(sosId);
+        });
     sosStatusHistoryRepository.save(
         SosStatusHistory.builder()
             .sosRequest(sos)
