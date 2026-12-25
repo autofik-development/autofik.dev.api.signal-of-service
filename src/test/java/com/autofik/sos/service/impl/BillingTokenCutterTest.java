@@ -2,6 +2,7 @@ package com.autofik.sos.service.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -58,41 +59,42 @@ class BillingTokenCutterTest {
 
   @Test
   void customer_isCutWithItsOwnRequestId_andTheStoredRole() {
-    when(client.consume(any(), any(), any())).thenReturn(cut(false));
+    when(client.consume(any(), any(), any(), anyInt())).thenReturn(cut(false));
 
     cutter.consumeCustomer(sosId, userId, 0);
 
-    verify(client).consume(userId, sosId + ":customer", "CUSTOMER");
+    verify(client).consume(userId, sosId + ":customer", "CUSTOMER", 20);
   }
 
   @Test
   void mechanic_isCutWithItsOwnRequestId_andTheStoredRole() {
-    when(client.consume(any(), any(), any())).thenReturn(cut(false));
+    when(client.consume(any(), any(), any(), anyInt())).thenReturn(cut(false));
 
     cutter.consumeMechanic(sosId, mechanicId, 0);
 
-    verify(client).consume(mechanicId, sosId + ":mechanic", "GARAGE");
+    verify(client).consume(mechanicId, sosId + ":mechanic", "GARAGE", 20);
   }
 
   @Test
   void aTimeout_retriesWithTheSameRequestId_thenSucceeds() {
-    when(client.consume(any(), any(), any()))
+    when(client.consume(any(), any(), any(), anyInt()))
         .thenThrow(new ServiceUnavailableException("down"))
         .thenReturn(cut(true));
 
     cutter.consumeCustomer(sosId, userId, 0);
 
-    verify(client, times(2)).consume(userId, sosId + ":customer", "CUSTOMER");
+    verify(client, times(2)).consume(userId, sosId + ":customer", "CUSTOMER", 20);
     assertThat(meters.find("sos.billing.consume.failed").counter()).isNull();
   }
 
   @Test
   void billingDownForGood_givesUpAfterTheAttempts_andCountsIt() {
-    when(client.consume(any(), any(), any())).thenThrow(new ServiceUnavailableException("down"));
+    when(client.consume(any(), any(), any(), anyInt()))
+        .thenThrow(new ServiceUnavailableException("down"));
 
     cutter.consumeMechanic(sosId, mechanicId, 0);
 
-    verify(client, times(BillingTokenCutter.ATTEMPTS)).consume(any(), any(), any());
+    verify(client, times(BillingTokenCutter.ATTEMPTS)).consume(any(), any(), any(), anyInt());
     assertThat(
             meters.get("sos.billing.consume.failed").tag("reason", "UNAVAILABLE").counter().count())
         .isEqualTo(1.0);
@@ -100,12 +102,12 @@ class BillingTokenCutterTest {
 
   @Test
   void aDefiniteRefusal_isNotRetried() {
-    when(client.consume(any(), any(), any()))
+    when(client.consume(any(), any(), any(), anyInt()))
         .thenThrow(new PlanRequiredException(PlanRequiredException.Reason.NO_TOKENS));
 
     cutter.consumeCustomer(sosId, userId, 0);
 
-    verify(client, times(1)).consume(any(), any(), any());
+    verify(client, times(1)).consume(any(), any(), any(), anyInt());
     assertThat(
             meters.get("sos.billing.consume.failed").tag("reason", "NO_TOKENS").counter().count())
         .isEqualTo(1.0);
@@ -113,14 +115,14 @@ class BillingTokenCutterTest {
 
   @Test
   void oneSideFailing_neverStopsTheOther() {
-    when(client.consume(eq(userId), any(), any()))
+    when(client.consume(eq(userId), any(), any(), anyInt()))
         .thenThrow(new PlanRequiredException(PlanRequiredException.Reason.NO_TOKENS));
-    when(client.consume(eq(mechanicId), any(), any())).thenReturn(cut(false));
+    when(client.consume(eq(mechanicId), any(), any(), anyInt())).thenReturn(cut(false));
 
     cutter.consumeCustomer(sosId, userId, 0);
     cutter.consumeMechanic(sosId, mechanicId, 0);
 
-    verify(client).consume(mechanicId, sosId + ":mechanic", "GARAGE");
+    verify(client).consume(mechanicId, sosId + ":mechanic", "GARAGE", 20);
   }
 
   @Test
@@ -129,13 +131,13 @@ class BillingTokenCutterTest {
     UUID otherMechanic = UUID.randomUUID();
     when(users.findById(otherUser)).thenReturn(Optional.empty());
     when(mechanics.findById(otherMechanic)).thenReturn(Optional.empty());
-    when(client.consume(any(), any(), any())).thenReturn(cut(false));
+    when(client.consume(any(), any(), any(), anyInt())).thenReturn(cut(false));
 
     cutter.consumeCustomer(sosId, otherUser, 0);
     cutter.consumeMechanic(sosId, otherMechanic, 0);
 
-    verify(client).consume(eq(otherUser), any(), eq("user"));
-    verify(client).consume(eq(otherMechanic), any(), eq("mechanic"));
+    verify(client).consume(eq(otherUser), any(), eq("user"), anyInt());
+    verify(client).consume(eq(otherMechanic), any(), eq("mechanic"), anyInt());
   }
 
   @Test
@@ -146,7 +148,7 @@ class BillingTokenCutterTest {
     Thread.sleep(150);
 
     verify(medusa, never()).fetchAppVersion();
-    verify(client, never()).consume(any(), any(), any());
+    verify(client, never()).consume(any(), any(), any(), anyInt());
   }
 
   @Test
@@ -157,27 +159,28 @@ class BillingTokenCutterTest {
     verify(medusa, timeout(5000)).fetchAppVersion();
     Thread.sleep(150);
 
-    verify(client, never()).consume(any(), any(), any());
+    verify(client, never()).consume(any(), any(), any(), anyInt());
   }
 
   @Test
   void billingOn_consumeAsync_cutsBothOnTheirOwnThreads() {
-    when(client.consume(any(), any(), any())).thenReturn(cut(false));
+    when(client.consume(any(), any(), any(), anyInt())).thenReturn(cut(false));
 
     cutter.consumeAsync(sosId, userId, mechanicId);
 
-    verify(client, timeout(5000)).consume(userId, sosId + ":customer", "CUSTOMER");
-    verify(client, timeout(5000)).consume(mechanicId, sosId + ":mechanic", "GARAGE");
+    verify(client, timeout(5000)).consume(userId, sosId + ":customer", "CUSTOMER", 20);
+    verify(client, timeout(5000)).consume(mechanicId, sosId + ":mechanic", "GARAGE", 20);
   }
 
   @Test
   void anInterruptedWait_givesUpAtOnce_andKeepsTheInterrupt() {
-    when(client.consume(any(), any(), any())).thenThrow(new ServiceUnavailableException("down"));
+    when(client.consume(any(), any(), any(), anyInt()))
+        .thenThrow(new ServiceUnavailableException("down"));
     Thread.currentThread().interrupt();
     try {
       cutter.consumeCustomer(sosId, userId, 1000);
 
-      verify(client, times(1)).consume(any(), any(), any());
+      verify(client, times(1)).consume(any(), any(), any(), anyInt());
       assertThat(Thread.currentThread().isInterrupted()).isTrue();
     } finally {
       Thread.interrupted(); // clear the flag so it does not leak into the next test

@@ -17,12 +17,12 @@ public interface BillingClient {
   BillingVerifyResponse.Data verify(UUID userId, String role);
 
   /**
-   * Cuts exactly one token. The same {@code requestId} never cuts twice, so a retry after a timeout
-   * is safe.
+   * Cuts {@code amount} tokens. The same {@code requestId} never cuts twice, so a retry after a
+   * timeout is safe, as long as it sends the same amount.
    *
    * @throws com.autofik.sos.exception.PlanRequiredException when billing says the plan cannot pay
    *     (no plan, expired, no tokens)
    * @throws com.autofik.sos.exception.ServiceUnavailableException when billing cannot answer
    */
-  BillingConsumeResponse.Data consume(UUID userId, String requestId, String role);
+  BillingConsumeResponse.Data consume(UUID userId, String requestId, String role, int amount);
 }

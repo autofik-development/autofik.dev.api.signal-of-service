@@ -24,8 +24,9 @@ public interface BillingTokenCutRepository extends JpaRepository<BillingTokenCut
   @Query(
       value =
           "INSERT INTO billing_token_cut (request_id, sos_id, side, billed_id, state, attempts,"
-              + " next_attempt_at, created_at) "
-              + "VALUES (:requestId, :sosId, :side, :billedId, 'DUE', 0, :nextAttemptAt, :createdAt) "
+              + " next_attempt_at, created_at, amount) "
+              + "VALUES (:requestId, :sosId, :side, :billedId, 'DUE', 0, :nextAttemptAt,"
+              + " :createdAt, :amount) "
               + "ON CONFLICT (request_id) DO NOTHING",
       nativeQuery = true)
   int insertDue(
@@ -34,7 +35,29 @@ public interface BillingTokenCutRepository extends JpaRepository<BillingTokenCut
       @Param("side") String side,
       @Param("billedId") UUID billedId,
       @Param("nextAttemptAt") LocalDateTime nextAttemptAt,
-      @Param("createdAt") LocalDateTime createdAt);
+      @Param("createdAt") LocalDateTime createdAt,
+      @Param("amount") int amount);
+
+  /** Like {@link #insertDue}, for a cancel or release: says why. */
+  @Transactional
+  @Modifying
+  @Query(
+      value =
+          "INSERT INTO billing_token_cut (request_id, sos_id, side, billed_id, state, attempts,"
+              + " next_attempt_at, created_at, reason, amount) "
+              + "VALUES (:requestId, :sosId, :side, :billedId, 'DUE', 0, :nextAttemptAt,"
+              + " :createdAt, :reason, :amount) "
+              + "ON CONFLICT (request_id) DO NOTHING",
+      nativeQuery = true)
+  int insertDueFor(
+      @Param("requestId") String requestId,
+      @Param("sosId") UUID sosId,
+      @Param("side") String side,
+      @Param("billedId") UUID billedId,
+      @Param("nextAttemptAt") LocalDateTime nextAttemptAt,
+      @Param("createdAt") LocalDateTime createdAt,
+      @Param("reason") String reason,
+      @Param("amount") int amount);
 
   @Query(
       value =

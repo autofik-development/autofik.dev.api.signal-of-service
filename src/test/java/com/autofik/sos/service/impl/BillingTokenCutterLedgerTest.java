@@ -71,7 +71,18 @@ class BillingTokenCutterLedgerTest {
 
   private BillingTokenCutter cutter(boolean ledger, boolean sweep) {
     return new BillingTokenCutter(
-        activation, client, users, mechanics, meters, cuts, config, ledger, sweep, MAX_AGE, clock);
+        activation,
+        client,
+        users,
+        mechanics,
+        meters,
+        cuts,
+        config,
+        ledger,
+        sweep,
+        MAX_AGE,
+        new BillingConfig.TokenAmounts(20, 15, 10),
+        clock);
   }
 
   private BillingTokenCut row(int attempts, LocalDateTime createdAt) {
@@ -84,6 +95,7 @@ class BillingTokenCutterLedgerTest {
         .attempts(attempts)
         .nextAttemptAt(now)
         .createdAt(createdAt)
+        .amount(20)
         .build();
   }
 
@@ -105,8 +117,9 @@ class BillingTokenCutterLedgerTest {
       cutter.onCompleted(sosId, userId, mechanicId);
 
       LocalDateTime firstRetry = now.plus(BillingTokenCutter.FIRST_RETRY);
-      verify(cuts).insertDue(sosId + ":customer", sosId, "CUSTOMER", userId, firstRetry, now);
-      verify(cuts).insertDue(sosId + ":mechanic", sosId, "MECHANIC", mechanicId, firstRetry, now);
+      verify(cuts).insertDue(sosId + ":customer", sosId, "CUSTOMER", userId, firstRetry, now, 20);
+      verify(cuts)
+          .insertDue(sosId + ":mechanic", sosId, "MECHANIC", mechanicId, firstRetry, now, 20);
       verifyNoInteractions(client, activation);
       verify(cuts, never()).findDueBySosId(any());
 
@@ -130,25 +143,72 @@ class BillingTokenCutterLedgerTest {
   void onCompleted_ledgerOff_writesNoRows() {
     cutter(false, false).onCompleted(sosId, userId, mechanicId);
 
-    verify(cuts, never()).insertDue(anyString(), any(), anyString(), any(), any(), any());
+    verify(cuts, never()).insertDue(anyString(), any(), anyString(), any(), any(), any(), anyInt());
+  }
+
+  // ── onCancelled / onReleased ───────────────────────────────────────────────
+
+  @Test
+  void onCancelled_recordsOneCustomerCut() {
+    cutter.onCancelled(sosId, userId);
+
+    verify(cuts)
+        .insertDueFor(
+            sosId + ":customer:cancel",
+            sosId,
+            "CUSTOMER",
+            userId,
+            now.plus(BillingTokenCutter.FIRST_RETRY),
+            now,
+            "CANCELLED",
+            15);
+  }
+
+  @Test
+  void onReleased_recordsOneMechanicCut_idCarriesTheMechanic() {
+    cutter.onReleased(sosId, mechanicId);
+
+    String id = sosId + ":mr:" + mechanicId;
+    verify(cuts)
+        .insertDueFor(
+            id,
+            sosId,
+            "MECHANIC",
+            mechanicId,
+            now.plus(BillingTokenCutter.FIRST_RETRY),
+            now,
+            "RELEASED",
+            10);
+    // request_id is VARCHAR(80)
+    org.junit.jupiter.api.Assertions.assertTrue(id.length() <= 80);
+  }
+
+  @Test
+  void onCancelled_ledgerOffOrBillingOff_recordsNothing() {
+    cutter(false, false).onCancelled(sosId, userId);
+    config.setEnabled(false);
+    cutter.onReleased(sosId, mechanicId);
+
+    verifyNoInteractions(cuts, client);
   }
 
   // ── attempt ────────────────────────────────────────────────────────────────
 
   @Test
   void success_marksCut_withTheStoredRequestId() {
-    when(client.consume(any(), any(), any())).thenReturn(cut(false));
+    when(client.consume(any(), any(), any(), anyInt())).thenReturn(cut(false));
 
     assertThat(cutter.attempt(row(0, now))).isEqualTo(BillingTokenCutter.Outcome.DONE);
 
-    verify(client).consume(userId, sosId + ":customer", "CUSTOMER");
+    verify(client).consume(userId, sosId + ":customer", "CUSTOMER", 20);
     verify(cuts).finish(sosId + ":customer", "CUT", 1, now, null);
     assertThat(counted("CUT")).isEqualTo(1);
   }
 
   @Test
   void billing503_keepsItDue_withBackoff_andCountsARetry() {
-    when(client.consume(any(), any(), any())).thenThrow(new ServiceUnavailableException("503"));
+    when(client.consume(any(), any(), any(), anyInt()))
+        .thenThrow(new ServiceUnavailableException("503"));
 
     assertThat(cutter.attempt(row(2, now))).isEqualTo(BillingTokenCutter.Outcome.RETRY);
 
@@ -165,21 +225,21 @@ class BillingTokenCutterLedgerTest {
    */
   @Test
   void timeoutWithUnknownOutcome_thenRetry_sendsTheSameRequestId_andEndsCut() {
-    when(client.consume(any(), any(), any()))
+    when(client.consume(any(), any(), any(), anyInt()))
         .thenThrow(new ServiceUnavailableException("read timed out"))
         .thenReturn(cut(true));
 
     assertThat(cutter.attempt(row(0, now))).isEqualTo(BillingTokenCutter.Outcome.RETRY);
     assertThat(cutter.attempt(row(1, now))).isEqualTo(BillingTokenCutter.Outcome.DONE);
 
-    verify(client, times(2)).consume(userId, sosId + ":customer", "CUSTOMER");
+    verify(client, times(2)).consume(userId, sosId + ":customer", "CUSTOMER", 20);
     verify(cuts).finish(sosId + ":customer", "CUT", 1, now, null);
     assertThat(meters.counter("sos.billing.consume", "replayed", "true").count()).isEqualTo(1);
   }
 
   @Test
   void aRefusal_isFinal() {
-    when(client.consume(any(), any(), any()))
+    when(client.consume(any(), any(), any(), anyInt()))
         .thenThrow(new PlanRequiredException(PlanRequiredException.Reason.NO_TOKENS));
 
     assertThat(cutter.attempt(row(0, now))).isEqualTo(BillingTokenCutter.Outcome.DONE);
@@ -244,14 +304,15 @@ class BillingTokenCutterLedgerTest {
             .state(State.DUE)
             .nextAttemptAt(now)
             .createdAt(now.minusMinutes(3))
+            .amount(20)
             .build();
     when(cuts.findDue(now, BillingTokenCutter.SWEEP_BATCH)).thenReturn(List.of(customer, mechanic));
-    when(client.consume(any(), any(), any())).thenReturn(cut(false));
+    when(client.consume(any(), any(), any(), anyInt())).thenReturn(cut(false));
 
     cutter.sweep();
 
-    verify(client).consume(userId, sosId + ":customer", "CUSTOMER");
-    verify(client).consume(mechanicId, sosId + ":mechanic", "mechanic");
+    verify(client).consume(userId, sosId + ":customer", "CUSTOMER", 20);
+    verify(client).consume(mechanicId, sosId + ":mechanic", "mechanic", 20);
     verify(cuts, times(2)).finish(anyString(), eq("CUT"), eq(1), eq(now), isNull());
   }
 
@@ -259,11 +320,12 @@ class BillingTokenCutterLedgerTest {
   void sweep_stopsAtTheFirstUnavailable_insteadOfHammeringBilling() {
     when(cuts.findDue(now, BillingTokenCutter.SWEEP_BATCH))
         .thenReturn(List.of(row(0, now), row(0, now), row(0, now)));
-    when(client.consume(any(), any(), any())).thenThrow(new ServiceUnavailableException("down"));
+    when(client.consume(any(), any(), any(), anyInt()))
+        .thenThrow(new ServiceUnavailableException("down"));
 
     cutter.sweep();
 
-    verify(client, times(1)).consume(any(), any(), any());
+    verify(client, times(1)).consume(any(), any(), any(), anyInt());
   }
 
   @Test

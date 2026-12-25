@@ -44,6 +44,13 @@ public class BillingTokenCut {
     GAVE_UP
   }
 
+  /** The job event that owes the cut. */
+  public enum Reason {
+    COMPLETED,
+    CANCELLED,
+    RELEASED
+  }
+
   /** {@code <sosId>:customer} or {@code <sosId>:mechanic}; sent to Billing on every attempt. */
   @Id
   @Column(name = "request_id", length = 80, updatable = false, nullable = false)
@@ -77,4 +84,15 @@ public class BillingTokenCut {
 
   @Column(name = "done_at")
   private LocalDateTime doneAt;
+
+  @Enumerated(EnumType.STRING)
+  @Column(name = "reason", length = 16, nullable = false)
+  private Reason reason;
+
+  /**
+   * Tokens to cut; fixed at insert so every retry sends the same amount to Billing. Null only for a
+   * row an old pod wrote; the configured amount is used then.
+   */
+  @Column(name = "amount")
+  private Integer amount;
 }

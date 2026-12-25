@@ -2015,6 +2015,7 @@ class SosServiceImplTest {
     assertThat(captor.getValue().fromStatus()).isEqualTo(SosStatus.PENDING);
     verify(sosEventProducer).publishNotification(any(SosNotificationEvent.class));
     verify(redisTemplate).delete("sos:offer-eta:" + sosId);
+    verify(billingTokenCutter).onCancelled(sosId, userId);
   }
 
   private BidSos bidBy(UUID mechanicUuid, BidStatus status, SosRequest sos) {
@@ -2461,6 +2462,7 @@ class SosServiceImplTest {
       assertThat(history.getValue().getToStatus()).isEqualTo(SosStatus.PENDING);
       verify(taskScheduler).schedule(any(Runnable.class), any(java.time.Instant.class));
     }
+    verify(billingTokenCutter, times(2)).onReleased(sosId, mechanicId);
     verify(routeEtaService, times(2)).clear(sosId);
     verify(redisTemplate, never()).delete(startsWith("sos:offer-eta:"));
   }

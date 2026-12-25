@@ -261,7 +261,7 @@ class BillingLedgerIntegrationTest extends FlowTestSupport {
     UUID billed = UUID.randomUUID();
     LocalDateTime past = LocalDateTime.now().minusMinutes(3);
     transactionTemplate.executeWithoutResult(
-        s -> cuts.insertDue(sosId + ":customer", sosId, "CUSTOMER", billed, past, past));
+        s -> cuts.insertDue(sosId + ":customer", sosId, "CUSTOMER", billed, past, past, 20));
 
     cutter.sweep();
 
@@ -293,8 +293,8 @@ class BillingLedgerIntegrationTest extends FlowTestSupport {
     String id = sosId + ":customer";
     transactionTemplate.executeWithoutResult(
         s -> {
-          cuts.insertDue(id, sosId, "CUSTOMER", UUID.randomUUID(), now.plusHours(1), now);
-          cuts.insertDue(id, sosId, "CUSTOMER", UUID.randomUUID(), now.plusHours(1), now);
+          cuts.insertDue(id, sosId, "CUSTOMER", UUID.randomUUID(), now.plusHours(1), now, 20);
+          cuts.insertDue(id, sosId, "CUSTOMER", UUID.randomUUID(), now.plusHours(1), now, 20);
         });
 
     assertThat(

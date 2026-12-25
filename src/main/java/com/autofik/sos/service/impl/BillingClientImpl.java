@@ -24,7 +24,7 @@ import org.springframework.web.client.RestClient;
 @Slf4j
 public class BillingClientImpl implements BillingClient {
 
-  private record ConsumeRequest(String userId, String requestId, String userRole) {}
+  private record ConsumeRequest(String userId, String requestId, String userRole, int amount) {}
 
   private final RestClient restClient; // null while billing is not configured
   private final String verifyPath;
@@ -112,7 +112,8 @@ public class BillingClientImpl implements BillingClient {
   }
 
   @Override
-  public BillingConsumeResponse.Data consume(UUID userId, String requestId, String role) {
+  public BillingConsumeResponse.Data consume(
+      UUID userId, String requestId, String role, int amount) {
     if (restClient == null) {
       throw new ServiceUnavailableException("Billing is not configured");
     }
@@ -122,7 +123,7 @@ public class BillingClientImpl implements BillingClient {
               .post()
               .uri(consumePath)
               .contentType(MediaType.APPLICATION_JSON)
-              .body(new ConsumeRequest(userId.toString(), requestId, role))
+              .body(new ConsumeRequest(userId.toString(), requestId, role, amount))
               .retrieve()
               .body(BillingConsumeResponse.class);
       if (response == null || response.data() == null) {
