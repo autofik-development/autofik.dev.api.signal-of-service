@@ -45,6 +45,11 @@ spring:
     url: ${spring.datasource.url}
     user: ${spring.datasource.username}
     password: ${spring.datasource.password}
+    # V14 backfills billing_token_cut.amount with these; read once, when V14 first runs.
+    placeholders:
+      amount-completed: ${BILLING_TOKEN_AMOUNT_COMPLETED}
+      amount-cancelled: ${BILLING_TOKEN_AMOUNT_CANCELLED}
+      amount-released: ${BILLING_TOKEN_AMOUNT_RELEASED}
   servlet:
     multipart:
       # Same env var as sos.media.max-upload-mb so the two limits can't drift.
@@ -216,6 +221,11 @@ billing:
   consume-path: ${BILLING_CONSUME_PATH}
   connect-timeout-ms: ${BILLING_CONNECT_TIMEOUT_MS}
   read-timeout-ms: ${BILLING_READ_TIMEOUT_MS}
+  # Tokens cut per event; saved on each ledger row when written. Required, no default.
+  token-amounts:
+    completed: ${BILLING_TOKEN_AMOUNT_COMPLETED}
+    cancelled: ${BILLING_TOKEN_AMOUNT_CANCELLED}
+    released: ${BILLING_TOKEN_AMOUNT_RELEASED}
   allowed-tiers:
     customer: ${BILLING_ALLOWED_TIERS_CUSTOMER}
     mechanic: ${BILLING_ALLOWED_TIERS_MECHANIC}

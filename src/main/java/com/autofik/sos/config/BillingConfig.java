@@ -41,6 +41,35 @@ public class BillingConfig {
 
   private AllowedTiers allowedTiers = new AllowedTiers();
 
+  private TokenAmounts tokenAmounts = new TokenAmounts();
+
+  /**
+   * {@code BILLING_TOKEN_AMOUNT_COMPLETED} / {@code _CANCELLED} / {@code _RELEASED}: tokens cut for
+   * each event. Saved on the ledger row when it is written, so a change only affects new rows.
+   */
+  @Getter
+  @Setter
+  public static class TokenAmounts {
+    private int completed;
+    private int cancelled;
+    private int released;
+
+    public TokenAmounts() {}
+
+    public TokenAmounts(int completed, int cancelled, int released) {
+      this.completed = completed;
+      this.cancelled = cancelled;
+      this.released = released;
+    }
+
+    public void requirePositive() {
+      if (completed <= 0 || cancelled <= 0 || released <= 0) {
+        throw new IllegalArgumentException(
+            "BILLING_TOKEN_AMOUNT_COMPLETED, _CANCELLED and _RELEASED must be above 0");
+      }
+    }
+  }
+
   /**
    * {@code BILLING_ALLOWED_TIERS_CUSTOMER} / {@code _MECHANIC}: tiers (or plan ids) that may use
    * SOS, comma-separated. Empty or unset means every tier is allowed.

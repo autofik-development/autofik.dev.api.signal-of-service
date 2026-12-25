@@ -88,4 +88,11 @@ public class BillingTokenCut {
   @Enumerated(EnumType.STRING)
   @Column(name = "reason", length = 16, nullable = false)
   private Reason reason;
+
+  /**
+   * Tokens to cut; fixed at insert so every retry sends the same amount to Billing. Null only for a
+   * row an old pod wrote; the configured amount is used then.
+   */
+  @Column(name = "amount")
+  private Integer amount;
 }

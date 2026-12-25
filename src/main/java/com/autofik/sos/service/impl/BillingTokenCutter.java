@@ -76,6 +76,7 @@ public class BillingTokenCutter {
   private final boolean ledgerEnabled;
   private final boolean sweepEnabled;
   private final Duration maxAge;
+  private final BillingConfig.TokenAmounts amounts;
   private final Clock clock;
 
   @Autowired
@@ -101,6 +102,7 @@ public class BillingTokenCutter {
         ledgerEnabled,
         sweepEnabled,
         maxAge,
+        billingConfig.getTokenAmounts(),
         Clock.systemDefaultZone());
   }
 
@@ -122,6 +124,7 @@ public class BillingTokenCutter {
         false,
         false,
         Duration.ofHours(6),
+        new BillingConfig.TokenAmounts(20, 20, 20),
         Clock.systemDefaultZone());
   }
 
@@ -136,7 +139,9 @@ public class BillingTokenCutter {
       boolean ledgerEnabled,
       boolean sweepEnabled,
       Duration maxAge,
+      BillingConfig.TokenAmounts amounts,
       Clock clock) {
+    amounts.requirePositive();
     this.activation = activation;
     this.client = client;
     this.userRepository = userRepository;
@@ -147,6 +152,7 @@ public class BillingTokenCutter {
     this.ledgerEnabled = ledgerEnabled;
     this.sweepEnabled = sweepEnabled;
     this.maxAge = maxAge;
+    this.amounts = amounts;
     this.clock = clock;
     if (cuts != null) {
       meters.gauge(
@@ -175,9 +181,21 @@ public class BillingTokenCutter {
     LocalDateTime now = now();
     LocalDateTime firstRetry = now.plus(FIRST_RETRY);
     cuts.insertDue(
-        requestId(sosId, Side.CUSTOMER), sosId, Side.CUSTOMER.name(), customerId, firstRetry, now);
+        requestId(sosId, Side.CUSTOMER),
+        sosId,
+        Side.CUSTOMER.name(),
+        customerId,
+        firstRetry,
+        now,
+        amounts.getCompleted());
     cuts.insertDue(
-        requestId(sosId, Side.MECHANIC), sosId, Side.MECHANIC.name(), mechanicId, firstRetry, now);
+        requestId(sosId, Side.MECHANIC),
+        sosId,
+        Side.MECHANIC.name(),
+        mechanicId,
+        firstRetry,
+        now,
+        amounts.getCompleted());
     AfterCommit.run(() -> processNow(sosId));
   }
 
@@ -186,7 +204,13 @@ public class BillingTokenCutter {
    * ledger; the old path has no row to retry from, so nothing is charged without it.
    */
   public void onCancelled(UUID sosId, UUID customerId) {
-    charge(sosId + ":customer:cancel", sosId, Side.CUSTOMER, customerId, Reason.CANCELLED);
+    charge(
+        sosId + ":customer:cancel",
+        sosId,
+        Side.CUSTOMER,
+        customerId,
+        Reason.CANCELLED,
+        amounts.getCancelled());
   }
 
   /**
@@ -194,16 +218,23 @@ public class BillingTokenCutter {
    * carries the mechanic, so a later mechanic completing the same job is still charged.
    */
   public void onReleased(UUID sosId, UUID mechanicId) {
-    charge(sosId + ":mr:" + mechanicId, sosId, Side.MECHANIC, mechanicId, Reason.RELEASED);
+    charge(
+        sosId + ":mr:" + mechanicId,
+        sosId,
+        Side.MECHANIC,
+        mechanicId,
+        Reason.RELEASED,
+        amounts.getReleased());
   }
 
-  private void charge(String requestId, UUID sosId, Side side, UUID billedId, Reason reason) {
+  private void charge(
+      String requestId, UUID sosId, Side side, UUID billedId, Reason reason, int amount) {
     if (!ledgerEnabled || !billingConfig.isEnabled()) {
       return;
     }
     LocalDateTime now = now();
     cuts.insertDueFor(
-        requestId, sosId, side.name(), billedId, now.plus(FIRST_RETRY), now, reason.name());
+        requestId, sosId, side.name(), billedId, now.plus(FIRST_RETRY), now, reason.name(), amount);
     AfterCommit.run(() -> processNow(sosId));
   }
 
@@ -271,7 +302,12 @@ public class BillingTokenCutter {
             ? customerRole(row.getBilledId())
             : mechanicRole(row.getBilledId());
     try {
-      var cut = client.consume(row.getBilledId(), id, role);
+      var cut =
+          client.consume(
+              row.getBilledId(),
+              id,
+              role,
+              row.getAmount() != null ? row.getAmount() : amountFor(row.getReason()));
       cuts.finish(id, State.CUT.name(), 1, now, null);
       meters
           .counter("sos.billing.consume", "replayed", String.valueOf(cut.alreadyProcessed()))
@@ -299,6 +335,15 @@ public class BillingTokenCutter {
     int exp = Math.min(Math.max(attempts - 1, 0), 6);
     Duration d = Duration.ofMinutes(1L << exp);
     return d.compareTo(MAX_BACKOFF) > 0 ? MAX_BACKOFF : d;
+  }
+
+  // Only for a row an old pod wrote without an amount.
+  private int amountFor(Reason reason) {
+    return switch (reason) {
+      case COMPLETED -> amounts.getCompleted();
+      case CANCELLED -> amounts.getCancelled();
+      case RELEASED -> amounts.getReleased();
+    };
   }
 
   static String requestId(UUID sosId, Side side) {
@@ -358,7 +403,7 @@ public class BillingTokenCutter {
   private void cut(String requestId, UUID billedId, String role, long backoffMs) {
     for (int attempt = 1; attempt <= ATTEMPTS; attempt++) {
       try {
-        var cut = client.consume(billedId, requestId, role);
+        var cut = client.consume(billedId, requestId, role, amounts.getCompleted());
         meters
             .counter("sos.billing.consume", "replayed", String.valueOf(cut.alreadyProcessed()))
             .increment();

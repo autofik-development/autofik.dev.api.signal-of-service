@@ -178,7 +178,7 @@ class BillingClientImplTest {
     status = code;
     body = "{\"status\":\"error\",\"message\":\"" + message + "\"}";
     try {
-      client().consume(id, "sos-1", "user");
+      client().consume(id, "sos-1", "user", 20);
     } catch (PlanRequiredException e) {
       return e.reason();
     }
@@ -189,7 +189,7 @@ class BillingClientImplTest {
   void consume_postsTheThreeFields_andReturnsTheData() {
     body = CUT;
 
-    var data = client().consume(id, "sos-1", "user");
+    var data = client().consume(id, "sos-1", "user", 20);
 
     assertThat(data.consumed()).isEqualTo(1);
     assertThat(data.tokenBalance()).isEqualTo(399);
@@ -205,7 +205,7 @@ class BillingClientImplTest {
   @Test
   void consume_aRepeatedRequestId_isASuccess() {
     body = CUT.replace("\"alreadyProcessed\":false", "\"alreadyProcessed\":true");
-    assertThat(client().consume(id, "sos-1", "user").alreadyProcessed()).isTrue();
+    assertThat(client().consume(id, "sos-1", "user", 20).alreadyProcessed()).isTrue();
   }
 
   @Test
@@ -223,7 +223,7 @@ class BillingClientImplTest {
     for (int[] code : new int[][] {{409}, {403}, {401}, {400}, {500}}) {
       status = code[0];
       body = "{\"message\":\"requestId is already being processed\"}";
-      assertThatThrownBy(() -> client().consume(id, "sos-1", "user"))
+      assertThatThrownBy(() -> client().consume(id, "sos-1", "user", 20))
           .isInstanceOf(ServiceUnavailableException.class);
     }
   }
@@ -231,14 +231,14 @@ class BillingClientImplTest {
   @Test
   void consume_notConfigured_isUnavailable() {
     assertThatThrownBy(
-            () -> new BillingClientImpl(new BillingConfig()).consume(id, "sos-1", "user"))
+            () -> new BillingClientImpl(new BillingConfig()).consume(id, "sos-1", "user", 20))
         .isInstanceOf(ServiceUnavailableException.class);
   }
 
   @Test
   void consume_aBodyWithoutData_isUnavailable() {
     body = "{\"status\":\"success\"}";
-    assertThatThrownBy(() -> client().consume(id, "sos-1", "user"))
+    assertThatThrownBy(() -> client().consume(id, "sos-1", "user", 20))
         .isInstanceOf(ServiceUnavailableException.class);
   }
 
@@ -250,7 +250,7 @@ class BillingClientImplTest {
     cfg.setConsumePath("/internal/billings/tokens/consume");
     cfg.setConnectTimeoutMs(300);
     cfg.setReadTimeoutMs(300);
-    assertThatThrownBy(() -> new BillingClientImpl(cfg).consume(id, "sos-1", "user"))
+    assertThatThrownBy(() -> new BillingClientImpl(cfg).consume(id, "sos-1", "user", 20))
         .isInstanceOf(ServiceUnavailableException.class);
   }
 
