@@ -2,6 +2,7 @@ package com.autofik.sos.service.impl;
 
 import com.autofik.sos.config.BillingConfig;
 import com.autofik.sos.domain.entity.BillingTokenCut;
+import com.autofik.sos.domain.entity.BillingTokenCut.Reason;
 import com.autofik.sos.domain.entity.BillingTokenCut.Side;
 import com.autofik.sos.domain.entity.BillingTokenCut.State;
 import com.autofik.sos.domain.entity.Mechanic;
@@ -177,6 +178,32 @@ public class BillingTokenCutter {
         requestId(sosId, Side.CUSTOMER), sosId, Side.CUSTOMER.name(), customerId, firstRetry, now);
     cuts.insertDue(
         requestId(sosId, Side.MECHANIC), sosId, Side.MECHANIC.name(), mechanicId, firstRetry, now);
+    AfterCommit.run(() -> processNow(sosId));
+  }
+
+  /**
+   * Call inside the transaction that cancels the job: one token from the customer. Needs the
+   * ledger; the old path has no row to retry from, so nothing is charged without it.
+   */
+  public void onCancelled(UUID sosId, UUID customerId) {
+    charge(sosId + ":customer:cancel", sosId, Side.CUSTOMER, customerId, Reason.CANCELLED);
+  }
+
+  /**
+   * Call inside the transaction that releases a mechanic: one token from that mechanic. The id
+   * carries the mechanic, so a later mechanic completing the same job is still charged.
+   */
+  public void onReleased(UUID sosId, UUID mechanicId) {
+    charge(sosId + ":mr:" + mechanicId, sosId, Side.MECHANIC, mechanicId, Reason.RELEASED);
+  }
+
+  private void charge(String requestId, UUID sosId, Side side, UUID billedId, Reason reason) {
+    if (!ledgerEnabled || !billingConfig.isEnabled()) {
+      return;
+    }
+    LocalDateTime now = now();
+    cuts.insertDueFor(
+        requestId, sosId, side.name(), billedId, now.plus(FIRST_RETRY), now, reason.name());
     AfterCommit.run(() -> processNow(sosId));
   }
 

@@ -36,6 +36,26 @@ public interface BillingTokenCutRepository extends JpaRepository<BillingTokenCut
       @Param("nextAttemptAt") LocalDateTime nextAttemptAt,
       @Param("createdAt") LocalDateTime createdAt);
 
+  /** Like {@link #insertDue}, for a cancel or release: says why. */
+  @Transactional
+  @Modifying
+  @Query(
+      value =
+          "INSERT INTO billing_token_cut (request_id, sos_id, side, billed_id, state, attempts,"
+              + " next_attempt_at, created_at, reason) "
+              + "VALUES (:requestId, :sosId, :side, :billedId, 'DUE', 0, :nextAttemptAt,"
+              + " :createdAt, :reason) "
+              + "ON CONFLICT (request_id) DO NOTHING",
+      nativeQuery = true)
+  int insertDueFor(
+      @Param("requestId") String requestId,
+      @Param("sosId") UUID sosId,
+      @Param("side") String side,
+      @Param("billedId") UUID billedId,
+      @Param("nextAttemptAt") LocalDateTime nextAttemptAt,
+      @Param("createdAt") LocalDateTime createdAt,
+      @Param("reason") String reason);
+
   @Query(
       value =
           "SELECT * FROM billing_token_cut WHERE state = 'DUE' AND next_attempt_at <= :now "

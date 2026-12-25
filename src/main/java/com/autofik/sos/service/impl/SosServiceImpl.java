@@ -1350,6 +1350,7 @@ public class SosServiceImpl implements SosService {
     }
     sos.setStatus(SosStatus.CANCELLED);
     sosRequestRepository.save(sos);
+    billingTokenCutter.onCancelled(sosId, userId);
     // Job is over: drop any countdown still cached, once the cancel has committed.
     AfterCommit.run(
         () -> {
@@ -2216,6 +2217,7 @@ public class SosServiceImpl implements SosService {
     sos.setStatus(SosStatus.PENDING);
     sos.setBiddingExpiresAt(now.plusSeconds(biddingWindowSeconds));
     sosRequestRepository.save(sos);
+    billingTokenCutter.onReleased(sosId, bid.getMechanic().getMechanicId());
 
     sosStatusHistoryRepository.save(
         SosStatusHistory.builder()

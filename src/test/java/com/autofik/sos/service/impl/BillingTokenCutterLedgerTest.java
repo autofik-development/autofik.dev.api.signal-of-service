@@ -133,6 +133,50 @@ class BillingTokenCutterLedgerTest {
     verify(cuts, never()).insertDue(anyString(), any(), anyString(), any(), any(), any());
   }
 
+  // ── onCancelled / onReleased ───────────────────────────────────────────────
+
+  @Test
+  void onCancelled_recordsOneCustomerCut() {
+    cutter.onCancelled(sosId, userId);
+
+    verify(cuts)
+        .insertDueFor(
+            sosId + ":customer:cancel",
+            sosId,
+            "CUSTOMER",
+            userId,
+            now.plus(BillingTokenCutter.FIRST_RETRY),
+            now,
+            "CANCELLED");
+  }
+
+  @Test
+  void onReleased_recordsOneMechanicCut_idCarriesTheMechanic() {
+    cutter.onReleased(sosId, mechanicId);
+
+    String id = sosId + ":mr:" + mechanicId;
+    verify(cuts)
+        .insertDueFor(
+            id,
+            sosId,
+            "MECHANIC",
+            mechanicId,
+            now.plus(BillingTokenCutter.FIRST_RETRY),
+            now,
+            "RELEASED");
+    // request_id is VARCHAR(80)
+    org.junit.jupiter.api.Assertions.assertTrue(id.length() <= 80);
+  }
+
+  @Test
+  void onCancelled_ledgerOffOrBillingOff_recordsNothing() {
+    cutter(false, false).onCancelled(sosId, userId);
+    config.setEnabled(false);
+    cutter.onReleased(sosId, mechanicId);
+
+    verifyNoInteractions(cuts, client);
+  }
+
   // ── attempt ────────────────────────────────────────────────────────────────
 
   @Test
