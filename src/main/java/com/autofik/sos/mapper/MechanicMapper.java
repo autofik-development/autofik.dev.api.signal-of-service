@@ -29,6 +29,7 @@ public interface MechanicMapper {
       target = "longitude",
       expression =
           "java(mechanic.getCurrentLocation() != null ? mechanic.getCurrentLocation().getX() : null)")
+  @Mapping(target = "completedJobs", ignore = true)
   MechanicResponse toResponse(Mechanic mechanic);
 
   List<MechanicResponse> toResponseList(List<Mechanic> mechanics);

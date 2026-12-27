@@ -2,6 +2,7 @@ package com.autofik.sos.service.impl;
 
 import com.autofik.sos.repository.BidSosRepository;
 import com.autofik.sos.repository.MechanicRepository;
+import com.autofik.sos.repository.SosRequestRepository;
 import com.uber.h3core.H3Core;
 import jakarta.persistence.EntityNotFoundException;
 import java.io.IOException;
@@ -44,6 +45,10 @@ public class MechanicLocationWriter {
 
   private static final String PG_SYNC_KEY_PREFIX = "mechanic:pg-sync:";
 
+  // Two persisted pings further apart than this are a bad fix, not driving: 3 km in one sync window
+  // is over 1,000 km/h. ponytail: a fixed bound; make it a property if the sync window grows.
+  private static final double MAX_STEP_M = 3000;
+
   @Value("${sos.location.pg-sync-seconds}")
   private int pgSyncSeconds;
 
@@ -53,6 +58,7 @@ public class MechanicLocationWriter {
 
   private final MechanicRepository mechanicRepository;
   private final BidSosRepository bidSosRepository;
+  private final SosRequestRepository sosRequestRepository;
   private final StringRedisTemplate redisTemplate;
   private final RedisHealthGate redisGate;
 
@@ -71,7 +77,7 @@ public class MechanicLocationWriter {
    * @return the SOS to broadcast on, or null when the mechanic has no active job
    */
   public UUID persistAndResolveSos(UUID mechanicId, double lat, double lng, UUID sosId) {
-    boolean persisted = writeLocation(mechanicId, lat, lng);
+    Write write = writeLocation(mechanicId, lat, lng, sosId);
 
     if (sosId != null && bidSosRepository.isAssignedToActiveJob(mechanicId, sosId)) return sosId;
 
@@ -79,12 +85,26 @@ public class MechanicLocationWriter {
     // a mechanic mid-drive keeps broadcasting instead of the customer's map silently freezing.
     // Gated on `persisted` so idle mechanics — the large majority, pinging only to stay
     // discoverable — don't run this query on every ping just to learn they have no active job.
-    if (!persisted) return null;
+    if (!write.persisted()) return null;
 
+    // Already looked up before the write (see writeLocation): the job is the same one.
+    if (write.jobLookedUp()) return write.activeSos();
+    return findActiveSos(mechanicId);
+  }
+
+  private UUID findActiveSos(UUID mechanicId) {
     return bidSosRepository
         .findActiveJob(mechanicId)
         .map(bid -> bid.getSosRequest().getSosId())
         .orElse(null);
+  }
+
+  /**
+   * What a ping did. {@code activeSos} is only filled when the job was looked up during the write
+   * ({@code jobLookedUp}), which happens for a persisted ping that named no ticket.
+   */
+  private record Write(boolean persisted, UUID activeSos, boolean jobLookedUp) {
+    static final Write NOT_PERSISTED = new Write(false, null, false);
   }
 
   // Postgres is the durable store. Redis throttle key limits writes to once per pgSyncSeconds.
@@ -93,7 +113,7 @@ public class MechanicLocationWriter {
   // timeout on every ping).
   // Returns true when this ping actually wrote to Postgres, letting callers hang other
   // per-interval work off the same throttle.
-  private boolean writeLocation(UUID mechanicId, double lat, double lng) {
+  private Write writeLocation(UUID mechanicId, double lat, double lng, UUID sosId) {
     String key = PG_SYNC_KEY_PREFIX + mechanicId;
     boolean claimed = false;
     boolean shouldPersist;
@@ -119,7 +139,20 @@ public class MechanicLocationWriter {
 
     // Inside the window the last persisted ping stands. Only a ping that was persisted can have
     // claimed the key, so the mechanic existed a moment ago and needs no second look.
-    if (!shouldPersist) return false;
+    if (!shouldPersist) return Write.NOT_PERSISTED;
+
+    // Before the new position is stored: the distance is measured from the old one. Most pings
+    // are the plain "I am online" kind with no ticket, so the job is looked up here for them (the
+    // same lookup the caller would run right after; its answer is handed back, not asked twice).
+    // The statement itself checks the mechanic holds that ticket and it is ON_THE_WAY. A failure
+    // here must not lose the ping.
+    UUID jobSos = sosId;
+    boolean jobLookedUp = false;
+    if (jobSos == null) {
+      jobSos = findActiveSos(mechanicId);
+      jobLookedUp = true;
+    }
+    if (jobSos != null) addTravelled(mechanicId, jobSos, lat, lng);
 
     int updated =
         mechanicRepository.updateLocation(
@@ -135,7 +168,16 @@ public class MechanicLocationWriter {
       if (claimed) releaseThrottle(key);
       throw new EntityNotFoundException("Mechanic not found: " + mechanicId);
     }
-    return true;
+    return new Write(true, jobLookedUp ? jobSos : null, jobLookedUp);
+  }
+
+  private void addTravelled(UUID mechanicId, UUID sosId, double lat, double lng) {
+    try {
+      sosRequestRepository.addTravelled(
+          sosId, mechanicId, lat, lng, movedThresholdMeters, MAX_STEP_M);
+    } catch (RuntimeException e) {
+      log.warn("Could not add travelled distance for SOS {}: {}", sosId, e.getMessage());
+    }
   }
 
   private boolean claimLocally(UUID mechanicId) {

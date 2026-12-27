@@ -76,7 +76,7 @@ class SosStateMachineFuzzTest {
           SosStatus.ACCEPTED, EnumSet.of(SosStatus.ON_THE_WAY, SosStatus.CANCELLED),
           SosStatus.ON_THE_WAY, EnumSet.of(SosStatus.ARRIVED, SosStatus.CANCELLED),
           SosStatus.ARRIVED, EnumSet.of(SosStatus.IN_PROGRESS, SosStatus.CANCELLED),
-          SosStatus.IN_PROGRESS, EnumSet.of(SosStatus.COMPLETED, SosStatus.CANCELLED));
+          SosStatus.IN_PROGRESS, EnumSet.of(SosStatus.COMPLETED));
 
   /**
    * The statuses a mechanic may set on PATCH /status; ARRIVED and COMPLETED go through the
@@ -284,7 +284,7 @@ class SosStateMachineFuzzTest {
         .thenReturn(
             new SosRequestResponse(
                 sosId, null, null, null, status, null, null, null, null, null, null, null, null,
-                null, 0, null, null, null, null, null));
+                null, 0, null, null, null, null, null, null, null, null));
     return sos;
   }
 

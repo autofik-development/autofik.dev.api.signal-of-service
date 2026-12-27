@@ -119,6 +119,44 @@ public interface SosRequestRepository extends JpaRepository<SosRequest, UUID> {
   Optional<String> lockStatus(@Param("sosId") UUID sosId);
 
   /**
+   * Adds the distance from the mechanic's stored position to this new fix to the ticket's
+   * travelled_m. One statement, so concurrent pings cannot lose an update. Nothing is added unless
+   * the ticket is ON_THE_WAY, this mechanic holds its ACCEPTED bid, and the step is at least {@code
+   * minM} (below that is GPS jitter) and at most {@code maxM} (above that is a bad fix). Run before
+   * the new position is stored: it reads the old one.
+   *
+   * <p>ponytail: pings are sampled (once per sos.location.pg-sync-seconds), so a winding road reads
+   * a little short. Store every fix on the job if exact distance is ever needed.
+   */
+  @Transactional
+  @Modifying
+  @Query(
+      value =
+          """
+          UPDATE sos_request s
+             SET travelled_m = s.travelled_m + ROUND(d.dist)::bigint
+            FROM (SELECT ST_Distance(m.current_location,
+                           ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)::geography) AS dist
+                    FROM mechanic m
+                   WHERE m.id = :mechanicId AND m.current_location IS NOT NULL) d
+           WHERE s.sos_id = :sosId
+             AND s.status = 'ON_THE_WAY'
+             AND d.dist >= :minM AND d.dist <= :maxM
+             AND EXISTS (SELECT 1 FROM bid_sos b
+                          WHERE b.sos_id = s.sos_id
+                            AND b.mechanic_id = :mechanicId
+                            AND b.status = 'ACCEPTED')
+          """,
+      nativeQuery = true)
+  int addTravelled(
+      @Param("sosId") UUID sosId,
+      @Param("mechanicId") UUID mechanicId,
+      @Param("lat") double lat,
+      @Param("lng") double lng,
+      @Param("minM") double minM,
+      @Param("maxM") double maxM);
+
+  /**
    * PENDING tickets whose bidding window is still open, inside the mechanic's own service radius,
    * of a kind the mechanic has a skill for, that the mechanic has not bid on: newest first. A cheap
    * superset of what the mechanic is offered; the caller applies the real eligibility rule to it.

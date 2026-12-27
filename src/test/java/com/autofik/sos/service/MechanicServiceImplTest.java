@@ -111,6 +111,7 @@ class MechanicServiceImplTest {
             true,
             null,
             null,
+            null,
             null);
     mechanicSummary =
         new MechanicSummaryResponse(

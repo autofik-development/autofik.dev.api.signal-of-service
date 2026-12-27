@@ -16,4 +16,19 @@ public record BidSosResponse(
     String estimatedDurationText,
     @JsonFormat(pattern = "MMM d yyyy, h:mm:ss a", locale = "en") LocalDateTime bidAt,
     @JsonFormat(pattern = "MMM d yyyy, h:mm:ss a", locale = "en") LocalDateTime respondedAt,
-    MechanicResponse mechanic) {}
+    MechanicResponse mechanic) {
+
+  public BidSosResponse withMechanic(MechanicResponse mechanic) {
+    return new BidSosResponse(
+        bidId,
+        price,
+        status,
+        estimatedDistanceM,
+        estimatedDurationS,
+        estimatedDistanceText,
+        estimatedDurationText,
+        bidAt,
+        respondedAt,
+        mechanic);
+  }
+}

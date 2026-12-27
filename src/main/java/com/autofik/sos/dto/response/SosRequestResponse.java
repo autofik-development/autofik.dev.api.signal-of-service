@@ -29,10 +29,18 @@ public record SosRequestResponse(
     // ON_THE_WAY. It is the historyId PATCH /sos/completion needs, so a customer who missed the
     // COMPLETION_REQUESTED or ARRIVAL_REQUESTED frame can still answer. Null otherwise.
     UUID pendingCompletionHistoryId,
-    // When that request is approved automatically if the customer has not answered: the countdown
-    // the app shows. Null whenever pendingCompletionHistoryId is null.
+    // When that request is approved automatically if nobody has answered: the countdown the app
+    // shows. Set for the owner and for the assigned mechanic who made the request. Null whenever
+    // no request is waiting.
     @JsonFormat(pattern = "MMM d yyyy, h:mm:ss a", locale = "en")
-        LocalDateTime pendingCompletionApproveBy) {
+        LocalDateTime pendingCompletionApproveBy,
+    // Only set on GET /sos/{id} for the owner while the ticket is PENDING (the search screen):
+    // how many mechanics were offered the ticket and how many of them have bid. Null otherwise.
+    Integer offeredMechanicCount,
+    Integer bidCount,
+    // Metres the assigned mechanic has driven since accepting, summed from their location pings
+    // while ON_THE_WAY. Approximate: pings are sampled, so a winding road reads a little short.
+    Long travelledMeters) {
 
   public SosRequestResponse withPendingCompletion(UUID historyId, LocalDateTime approveBy) {
     return new SosRequestResponse(
@@ -55,7 +63,37 @@ public record SosRequestResponse(
         vehicle,
         mechanic,
         historyId,
-        approveBy);
+        approveBy,
+        offeredMechanicCount,
+        bidCount,
+        travelledMeters);
+  }
+
+  public SosRequestResponse withSearchCounts(int offeredMechanicCount, int bidCount) {
+    return new SosRequestResponse(
+        sosId,
+        problemType,
+        description,
+        locationAddress,
+        status,
+        latitude,
+        longitude,
+        broadcastRadiusKm,
+        createdAt,
+        updatedAt,
+        biddingExpiresAt,
+        jobStartedAt,
+        jobCompletedAt,
+        durationSeconds,
+        rebroadcastCount,
+        user,
+        vehicle,
+        mechanic,
+        pendingCompletionHistoryId,
+        pendingCompletionApproveBy,
+        offeredMechanicCount,
+        bidCount,
+        travelledMeters);
   }
 
   /** The ticket without the customer and the assigned mechanic: what a bidding mechanic sees. */
@@ -80,6 +118,9 @@ public record SosRequestResponse(
         vehicle,
         null,
         pendingCompletionHistoryId,
-        pendingCompletionApproveBy);
+        pendingCompletionApproveBy,
+        null,
+        null,
+        travelledMeters);
   }
 }

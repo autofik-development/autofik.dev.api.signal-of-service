@@ -88,4 +88,72 @@ class SosRequestRepositoryTest extends RepositoryTestBase {
     assertThat(sosRequestRepository.findOpenIdsNear(m.getMechanicId(), LocalDateTime.now(), 1))
         .containsExactly(newer.getSosId());
   }
+
+  // ── addTravelled: distance summed from the mechanic's pings while ON_THE_WAY ──
+
+  private long travelled(SosRequest sos) {
+    em.flush();
+    em.clear();
+    return em.find(SosRequest.class, sos.getSosId()).getTravelledM();
+  }
+
+  @Test
+  void addTravelled_addsTheStepFromTheStoredPosition_andKeepsAddingOnEachPing() {
+    Mechanic m = mechanic(LAT, LNG, null, "TOW");
+    SosRequest sos = sos(user(), SosStatus.ON_THE_WAY, "TOW", LAT + 0.02, LNG);
+    bid(sos, m, BidStatus.ACCEPTED);
+    em.flush();
+
+    // 0.001 degrees of latitude is about 111 m.
+    int rows =
+        sosRequestRepository.addTravelled(
+            sos.getSosId(), m.getMechanicId(), LAT + 0.001, LNG, 20, 3000);
+
+    assertThat(rows).isEqualTo(1);
+    assertThat(travelled(sos)).isBetween(105L, 117L);
+    sosRequestRepository.addTravelled(
+        sos.getSosId(), m.getMechanicId(), LAT + 0.001, LNG, 20, 3000);
+    assertThat(travelled(sos)).isBetween(210L, 234L);
+  }
+
+  @Test
+  void addTravelled_changesNothing_unlessTheTicketIsOnTheWayAndTheMechanicHoldsIt() {
+    Mechanic m = mechanic(LAT, LNG, null, "TOW");
+    Mechanic stranger = mechanic(LAT, LNG, null, "TOW");
+    SosRequest arrived = sos(user(), SosStatus.ARRIVED, "TOW", LAT, LNG);
+    bid(arrived, m, BidStatus.ACCEPTED);
+    SosRequest onTheWay = sos(user(), SosStatus.ON_THE_WAY, "TOW", LAT, LNG);
+    bid(onTheWay, m, BidStatus.ACCEPTED);
+    em.flush();
+
+    assertThat(
+            sosRequestRepository.addTravelled(
+                arrived.getSosId(), m.getMechanicId(), LAT + 0.001, LNG, 20, 3000))
+        .isZero();
+    assertThat(
+            sosRequestRepository.addTravelled(
+                onTheWay.getSosId(), stranger.getMechanicId(), LAT + 0.001, LNG, 20, 3000))
+        .isZero();
+    assertThat(travelled(arrived)).isZero();
+    assertThat(travelled(onTheWay)).isZero();
+  }
+
+  @Test
+  void addTravelled_ignoresGpsJitterAndBadFixes() {
+    Mechanic m = mechanic(LAT, LNG, null, "TOW");
+    SosRequest sos = sos(user(), SosStatus.ON_THE_WAY, "TOW", LAT, LNG);
+    bid(sos, m, BidStatus.ACCEPTED);
+    em.flush();
+
+    // About 5 m: under the 20 m jitter floor. About 5.5 km: over the 3 km ceiling.
+    assertThat(
+            sosRequestRepository.addTravelled(
+                sos.getSosId(), m.getMechanicId(), LAT + 0.00005, LNG, 20, 3000))
+        .isZero();
+    assertThat(
+            sosRequestRepository.addTravelled(
+                sos.getSosId(), m.getMechanicId(), LAT + 0.05, LNG, 20, 3000))
+        .isZero();
+    assertThat(travelled(sos)).isZero();
+  }
 }

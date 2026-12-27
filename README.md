@@ -51,7 +51,7 @@ User submits SOS
 │                               │                 │
 │                           COMPLETED             │
 │                                                 │
-│  Any non-terminal state ──► CANCELLED           │
+│  PENDING up to ARRIVED ──► CANCELLED            │
 └─────────────────────────────────────────────────┘
        │
        ▼

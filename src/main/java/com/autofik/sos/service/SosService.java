@@ -1,5 +1,6 @@
 package com.autofik.sos.service;
 
+import com.autofik.sos.domain.enums.ReleaseReason;
 import com.autofik.sos.domain.enums.SosStatus;
 import com.autofik.sos.dto.request.ApproveStatusChangeRequest;
 import com.autofik.sos.dto.request.CreateSosRequest;
@@ -121,9 +122,17 @@ public interface SosService {
    *
    * @param sosId the SOS the mechanic was assigned to
    * @param mechanicId security check, must be the mechanic holding the ACCEPTED bid
+   * @param reason why the mechanic is backing out, or null when they gave none
+   * @param note optional short free text that goes with the reason
    * @return the ticket, back in PENDING state
    */
-  SosRequestResponse releaseByMechanic(UUID sosId, UUID mechanicId);
+  SosRequestResponse releaseByMechanic(
+      UUID sosId, UUID mechanicId, ReleaseReason reason, String note);
+
+  /** A release with no reason, as older apps send it. */
+  default SosRequestResponse releaseByMechanic(UUID sosId, UUID mechanicId) {
+    return releaseByMechanic(sosId, mechanicId, null, null);
+  }
 
   /**
    * Use case: the assigned mechanic says they have arrived. The customer is asked to confirm; the

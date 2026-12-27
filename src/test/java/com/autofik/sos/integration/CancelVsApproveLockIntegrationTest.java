@@ -151,25 +151,19 @@ class CancelVsApproveLockIntegrationTest extends FlowTestSupport {
   }
 
   @Test
-  void aCancelWhileACompletionIsBeingApproved_wins_andNoCompletionIsApplied() throws Exception {
+  void aCancelInProgress_is409_andTheWaitingCompletionCanStillBeApproved() throws Exception {
     Driver d = newDriver();
     Mechanic m = skilledMechanic(SOS_LAT, SOS_LNG, PROBLEM_TYPE);
     UUID sosId = createSosOk(d);
     UUID historyId = completionWaiting(d, m, sosId);
 
-    try (KafkaConsumer<String, String> statusTopic = tap("sos.status.updated")) {
-      ExecutionException refused = cancelWhileTheAnswerWaits(d, sosId, historyId);
+    HttpResponse<String> cancel = cancelTicket(d, sosId);
 
-      assertThat(sosStatus(d, sosId)).as("the cancel must stand").isEqualTo("CANCELLED");
-      assertThat(refused).hasCauseInstanceOf(IllegalStateException.class);
-      assertThat(refused.getCause()).hasMessageContaining("already REJECTED");
-      assertThat(historyRepository.findById(historyId).orElseThrow().getApprovedStatus())
-          .isEqualTo(ApprovedStatus.REJECTED);
-      assertThat(sosRequestRepository.findById(sosId).orElseThrow().getJobCompletedAt()).isNull();
-      assertThat(statusEventsFor(statusTopic, sosId))
-          .contains("CANCELLED")
-          .doesNotContain("COMPLETED");
-    }
+    assertThat(cancel.statusCode()).as(cancel.body()).isEqualTo(409);
+    assertThat(sosStatus(d, sosId)).isEqualTo("IN_PROGRESS");
+    HttpResponse<String> answer = answerRequest(d, historyId, "ACCEPTED");
+    assertThat(answer.statusCode()).as(answer.body()).isEqualTo(200);
+    assertThat(sosStatus(d, sosId)).isEqualTo("COMPLETED");
   }
 
   @Test
@@ -198,7 +192,7 @@ class CancelVsApproveLockIntegrationTest extends FlowTestSupport {
     Driver d = newDriver();
     Mechanic m = skilledMechanic(SOS_LAT, SOS_LNG, PROBLEM_TYPE);
     UUID sosId = createSosOk(d);
-    UUID historyId = completionWaiting(d, m, sosId);
+    UUID historyId = arrivalWaiting(d, m, sosId);
     assertThat(cancelTicket(d, sosId).statusCode()).isEqualTo(200);
 
     HttpResponse<String> answer = answerRequest(d, historyId, "ACCEPTED");

@@ -14,17 +14,17 @@ Base path `/api/v1`.
 | GET | `/sos/summary/customer` | customer | `?recentLimit=` (1–20, default 5) | 200 `CustomerSosSummaryResponse` |
 | GET | `/sos/summary/mechanic` | mechanic | `?recentLimit=` (1–20, default 5) | 200 `MechanicSosSummaryResponse` |
 | GET | `/sos` | any | `?status=&page=&size=&sort=` (`size` max 100; an unknown `sort` property is a 400) | 200 page |
-| GET | `/sos/{sosId}` | any (owner, bidder, eligible mechanic) | | 200 |
+| GET | `/sos/{sosId}` | any (owner, bidder, eligible mechanic) | | 200. Owner while PENDING also gets `offeredMechanicCount` and `bidCount`. While a completion or arrival request waits, the owner gets `pendingCompletionHistoryId` and `pendingCompletionApproveBy`, the assigned mechanic gets `pendingCompletionApproveBy` only. `travelledMeters`: metres the mechanic has driven since accepting (approximate, summed from the mechanic's saved location pings while ON_THE_WAY, with or without `sosId` on the ping) |
 | GET | `/sos/{sosId}/history` | any (owner, assigned mechanic) | | 200 |
 | GET | `/sos/{sosId}/nearby-mechanics` | customer (SOS owner only; anyone else 404) | | 200 `MechanicSummaryResponse[]`, positions snapped to ~1 km |
 | PATCH | `/sos/{sosId}/status` | mechanic (assigned) | `?toStatus=ON_THE_WAY\|IN_PROGRESS` | 200 |
 | POST | `/sos/{sosId}/arrival` | mechanic (assigned) | | 201 |
 | PATCH | `/sos/{sosId}/customer-no-show` | mechanic (assigned) | | 200 |
-| PATCH | `/sos/{sosId}/mechanic-release` | mechanic (assigned) | | 200 |
+| PATCH | `/sos/{sosId}/mechanic-release` | mechanic (assigned) | optional `{reason: CUSTOMER_NOT_AT_LOCATION\|ISSUE_DIFFERENT\|NO_PARTS_OR_TOOLS\|UNSAFE_VEHICLE\|CUSTOMER_ASKED\|OTHER, note?: max 200}`; no body is fine | 200. The customer's `MECHANIC_RELEASED` frame carries `reason` and `note` when given |
 | PATCH | `/sos/{sosId}/still-coming` | mechanic (assigned) | | 200 |
 | POST | `/sos/{sosId}/completion` | mechanic (assigned) | `{mechanicId, toStatus: "COMPLETED"}` | 201 |
 | PATCH | `/sos/completion` | customer | `{userId, historyId, approvedStatus: ACCEPTED\|REJECTED}` | 200 |
-| PATCH | `/sos/{sosId}/cancel` | customer (owner) | | 200 |
+| PATCH | `/sos/{sosId}/cancel` | customer (owner) | | 200; 409 from `IN_PROGRESS` on |
 
 ### Media
 | Method | Path | Who | Params / body | Success |
@@ -36,7 +36,7 @@ Base path `/api/v1`.
 | Method | Path | Who | Params / body | Success |
 |---|---|---|---|---|
 | POST | `/bids` | mechanic | `{mechanicId, sosId, price}` | 201 |
-| GET | `/bids/sos/{sosId}` | any (owner sees all, a mechanic only their own) | `?sortBy=NEAREST\|CHEAPEST\|TOP_RATED` | 200 |
+| GET | `/bids/sos/{sosId}` | any (owner sees all, a mechanic only their own) | `?sortBy=NEAREST\|CHEAPEST\|TOP_RATED` | 200. Each bid's `mechanic.completedJobs` is their completed-job count |
 | GET | `/bids/mechanic/{mechanicId}` | mechanic (own id only) | `?page=&size=&sort=` | 200 page |
 | PATCH | `/bids/{bidId}/status` | customer (SOS owner) | `{userId, status: ACCEPTED\|REJECTED}` | 200 |
 | PATCH | `/bids/{bidId}/cancel` | mechanic (the bid's owner) | | 200 |
