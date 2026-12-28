@@ -123,4 +123,22 @@ class BidSosRepositoryTest extends RepositoryTestBase {
         .contains(accepted.getSosId(), onTheWay.getSosId())
         .doesNotContain(arrived.getSosId());
   }
+
+  @Test
+  void countCompletedJobs_countsAcceptedBidsOnCompletedTicketsPerMechanic_inOneQuery() {
+    Mechanic busy = mechanic(LAT, LNG, null, "TOW");
+    Mechanic idle = mechanic(LAT, LNG, null, "TOW");
+    bid(sos(user(), SosStatus.COMPLETED, "TOW", LAT, LNG), busy, BidStatus.ACCEPTED);
+    bid(sos(user(), SosStatus.COMPLETED, "TOW", LAT, LNG), busy, BidStatus.ACCEPTED);
+    bid(sos(user(), SosStatus.IN_PROGRESS, "TOW", LAT, LNG), busy, BidStatus.ACCEPTED);
+    bid(sos(user(), SosStatus.COMPLETED, "TOW", LAT, LNG), busy, BidStatus.REJECTED);
+    em.flush();
+
+    var counts =
+        bidSosRepository.countCompletedJobs(List.of(busy.getMechanicId(), idle.getMechanicId()));
+
+    assertThat(counts).hasSize(1);
+    assertThat(counts.get(0).mechanicId()).isEqualTo(busy.getMechanicId());
+    assertThat(counts.get(0).completedJobs()).isEqualTo(2L);
+  }
 }

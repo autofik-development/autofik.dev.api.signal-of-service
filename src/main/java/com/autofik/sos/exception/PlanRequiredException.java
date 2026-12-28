@@ -7,7 +7,7 @@ public class PlanRequiredException extends RuntimeException {
     NO_PLAN("No billing plan was found for this account"),
     EXPIRED("Your plan has expired"),
     TIER_NOT_ALLOWED("Your plan does not include roadside help"),
-    NO_TOKENS("No tokens left"),
+    NO_TOKENS("Not enough tokens"),
     NOT_ENTITLED("Your plan cannot use this service");
 
     private final String message;

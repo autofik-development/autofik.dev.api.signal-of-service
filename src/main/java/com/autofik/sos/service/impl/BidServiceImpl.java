@@ -17,6 +17,7 @@ import com.autofik.sos.dto.external.DistanceInfo;
 import com.autofik.sos.dto.request.CreateBidRequest;
 import com.autofik.sos.dto.request.UpdateBidStatusRequest;
 import com.autofik.sos.dto.response.BidSosResponse;
+import com.autofik.sos.dto.response.MechanicResponse;
 import com.autofik.sos.exception.BadRequestException;
 import com.autofik.sos.exception.ConflictException;
 import com.autofik.sos.kafka.producer.SosEventProducer;
@@ -26,6 +27,7 @@ import com.autofik.sos.repository.MechanicRepository;
 import com.autofik.sos.repository.SosOfferRepository;
 import com.autofik.sos.repository.SosRequestRepository;
 import com.autofik.sos.repository.SosStatusHistoryRepository;
+import com.autofik.sos.repository.projection.MechanicJobCount;
 import com.autofik.sos.service.BidService;
 import com.autofik.sos.service.GoogleMapsService;
 import com.autofik.sos.service.SosService;
@@ -37,8 +39,11 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.locationtech.jts.geom.Point;
 import org.springframework.beans.factory.annotation.Value;
@@ -227,7 +232,7 @@ public class BidServiceImpl implements BidService {
             "A mechanic placed a bid",
             "Check the new bid on your request"));
 
-    BidSosResponse response = bidSosMapper.toResponse(savedBid);
+    BidSosResponse response = withCompletedJobs(List.of(bidSosMapper.toResponse(savedBid))).get(0);
 
     // The bidding window is 60 seconds. Without this the driver's list only changed when they
     // pulled to refresh, so the push notification was telling them about a bid the screen in
@@ -237,6 +242,10 @@ public class BidServiceImpl implements BidService {
     received.put("type", "BID_RECEIVED");
     received.put("sosId", sosRequest.getSosId());
     received.put("bid", response);
+    // Same two numbers the search screen reads from GET /sos/{id}, so it can update without a pull.
+    received.put("offeredMechanicCount", sosOfferRepository.countBySosId(sosRequest.getSosId()));
+    received.put(
+        "bidCount", sosOfferRepository.countBySosIdAndBidAtIsNotNull(sosRequest.getSosId()));
     // For the list's countdown. Absent when the ticket has no deadline.
     LocalDateTime deadline = sosRequest.getBiddingExpiresAt();
     if (deadline != null) {
@@ -274,7 +283,7 @@ public class BidServiceImpl implements BidService {
           found.stream().filter(bid -> bid.getMechanic().getMechanicId().equals(callerId)).toList();
     }
 
-    List<BidSosResponse> bids = bidSosMapper.toResponseList(found);
+    List<BidSosResponse> bids = withCompletedJobs(bidSosMapper.toResponseList(found));
     if (sortBy == null) return bids;
 
     // Apply in-memory Stream sorting based on the user's selected preference tab
@@ -302,6 +311,33 @@ public class BidServiceImpl implements BidService {
                       Comparator.<BigDecimal>naturalOrder().reversed()))
               .toList();
     };
+  }
+
+  // The customer's bid card shows how many jobs the mechanic has finished. One grouped query for
+  // the whole list, not one per bid; a mechanic with none has no row and shows 0.
+  private List<BidSosResponse> withCompletedJobs(List<BidSosResponse> bids) {
+    Set<UUID> mechanicIds =
+        bids.stream()
+            .map(BidSosResponse::mechanic)
+            .filter(Objects::nonNull)
+            .map(MechanicResponse::mechanicId)
+            .filter(Objects::nonNull)
+            .collect(Collectors.toSet());
+    if (mechanicIds.isEmpty()) return bids;
+    Map<UUID, Long> counts =
+        bidSosRepository.countCompletedJobs(mechanicIds).stream()
+            .collect(
+                Collectors.toMap(MechanicJobCount::mechanicId, MechanicJobCount::completedJobs));
+    return bids.stream()
+        .map(
+            bid ->
+                bid.mechanic() == null
+                    ? bid
+                    : bid.withMechanic(
+                        bid.mechanic()
+                            .withCompletedJobs(
+                                counts.getOrDefault(bid.mechanic().mechanicId(), 0L))))
+        .toList();
   }
 
   @Override

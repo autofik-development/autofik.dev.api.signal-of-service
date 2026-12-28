@@ -35,6 +35,24 @@ public interface BidSosRepository extends JpaRepository<BidSos, UUID> {
   List<BidSos> findBySosRequestSosId(UUID sosId);
 
   /**
+   * Completed jobs per mechanic for a whole bid list in one query, so the customer's bid cards cost
+   * a constant number of statements however many mechanics bid. Mechanics with none are absent.
+   */
+  @Query(
+      """
+      SELECT new com.autofik.sos.repository.projection.MechanicJobCount(
+        b.mechanic.mechanicId, COUNT(b))
+      FROM BidSos b
+      JOIN b.sosRequest s
+      WHERE b.mechanic.mechanicId IN :mechanicIds
+        AND b.status = com.autofik.sos.domain.enums.BidStatus.ACCEPTED
+        AND s.status = com.autofik.sos.domain.enums.SosStatus.COMPLETED
+      GROUP BY b.mechanic.mechanicId
+      """)
+  List<com.autofik.sos.repository.projection.MechanicJobCount> countCompletedJobs(
+      @Param("mechanicIds") Collection<UUID> mechanicIds);
+
+  /**
    * Finds all bids submitted by a specific mechanic. SQL Equivalent: SELECT * FROM bid_sos WHERE
    * mechanic_id = ?
    */

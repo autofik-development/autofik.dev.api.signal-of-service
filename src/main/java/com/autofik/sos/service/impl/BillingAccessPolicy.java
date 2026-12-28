@@ -31,13 +31,22 @@ public class BillingAccessPolicy {
       throw new PlanRequiredException(Reason.TIER_NOT_ALLOWED);
     }
     // null means a plan without tokens: nothing to count. ponytail: billing to confirm that shape.
-    if (plan.tokenBalance() != null && plan.tokenBalance() <= 0) {
+    if (plan.tokenBalance() != null && plan.tokenBalance() < tokensNeeded(role)) {
       throw new PlanRequiredException(Reason.NO_TOKENS);
     }
     // Billing's own verdict, after ours, so a refusal still names the specific reason above.
     if (Boolean.FALSE.equals(plan.canUse())) {
       throw new PlanRequiredException(Reason.NOT_ENTITLED);
     }
+  }
+
+  // The most this job can cost the caller, so the charge after a completion, cancel or release is
+  // covered. Exactly that many tokens is enough.
+  private int tokensNeeded(CallerRole role) {
+    BillingConfig.TokenAmounts amounts = config.getTokenAmounts();
+    return Math.max(
+        amounts.getCompleted(),
+        role == CallerRole.MECHANIC ? amounts.getReleased() : amounts.getCancelled());
   }
 
   private static boolean isAllowed(List<String> allowed, BillingVerifyResponse.Data plan) {

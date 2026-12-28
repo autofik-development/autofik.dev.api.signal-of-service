@@ -11,6 +11,7 @@ import static org.mockito.Mockito.*;
 import com.autofik.sos.domain.entity.*;
 import com.autofik.sos.domain.enums.ApprovedStatus;
 import com.autofik.sos.domain.enums.BidStatus;
+import com.autofik.sos.domain.enums.ReleaseReason;
 import com.autofik.sos.domain.enums.SosStatus;
 import com.autofik.sos.dto.event.SosCreatedEvent;
 import com.autofik.sos.dto.event.SosNotificationEvent;
@@ -25,6 +26,7 @@ import com.autofik.sos.dto.response.SosRequestResponse;
 import com.autofik.sos.dto.response.SosStatusHistoryEntry;
 import com.autofik.sos.dto.response.SosStatusHistoryResponse;
 import com.autofik.sos.dto.response.UserResponse;
+import com.autofik.sos.exception.ConflictException;
 import com.autofik.sos.exception.TooManyRequestsException;
 import com.autofik.sos.kafka.producer.SosEventProducer;
 import com.autofik.sos.mapper.MechanicMapper;
@@ -192,6 +194,9 @@ class SosServiceImplTest {
             null,
             null,
             0,
+            null,
+            null,
+            null,
             null,
             null,
             null,
@@ -1143,7 +1148,8 @@ class SosServiceImplTest {
     when(sosRequestRepository.findById(sosId)).thenReturn(Optional.of(pendingSos));
     when(sosMapper.toResponse(pendingSos)).thenReturn(sosResponse);
 
-    assertThat(sosService.getById(sosId, userId)).isEqualTo(sosResponse);
+    // An owner looking at an open ticket also gets the search counts (0 and 0 here).
+    assertThat(sosService.getById(sosId, userId)).isEqualTo(sosResponse.withSearchCounts(0, 0));
   }
 
   // ── completion approval window: unanswered requests are approved automatically ──
@@ -1340,6 +1346,87 @@ class SosServiceImplTest {
         .findFirstBySosRequestSosIdAndApprovedStatusOrderByChangeAtDesc(any(), any());
   }
 
+  // The mechanic's "waiting for customer" screen counts down to the same moment the customer's
+  // does, but only the customer gets the id they need to answer.
+  @Test
+  void getById_assignedMechanic_seesTheDeadlineButNotTheHistoryId() {
+    SosRequest sos = inProgressSosOwnedByUser();
+    SosStatusHistory h = waitingCompletion(sos);
+    LocalDateTime proposed = LocalDateTime.of(2026, 10, 4, 10, 0);
+    h.setProposedAt(proposed);
+    BidSos acceptedBid =
+        BidSos.builder()
+            .bidId(UUID.randomUUID())
+            .status(BidStatus.ACCEPTED)
+            .sosRequest(sos)
+            .mechanic(mechanic)
+            .build();
+    MechanicResponse assigned =
+        new MechanicResponse(
+            mechanicId,
+            "Bob",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            true,
+            null,
+            null,
+            null,
+            null);
+    when(sosRequestRepository.findById(sosId)).thenReturn(Optional.of(sos));
+    when(sosMapper.toResponse(sos)).thenReturn(sosResponse);
+    when(bidSosRepository.existsBySosRequestSosIdAndMechanicMechanicIdAndStatusIn(
+            sosId, mechanicId, LIVE_BIDS))
+        .thenReturn(true);
+    when(bidSosRepository.findFirstBySosRequestSosIdAndStatus(sosId, BidStatus.ACCEPTED))
+        .thenReturn(Optional.of(acceptedBid));
+    when(mechanicMapper.toResponse(mechanic)).thenReturn(assigned);
+    when(sosStatusHistoryRepository.findFirstBySosRequestSosIdAndApprovedStatusOrderByChangeAtDesc(
+            sosId, ApprovedStatus.PENDING_APPROVAL))
+        .thenReturn(Optional.of(h));
+
+    SosRequestResponse result = sosService.getById(sosId, mechanicId);
+
+    assertThat(result.pendingCompletionApproveBy()).isEqualTo(proposed.plusSeconds(120));
+    assertThat(result.pendingCompletionHistoryId()).isNull();
+  }
+
+  // The search screen reads "7 offered, 3 responded" while the ticket is still open.
+  @Test
+  void getById_owner_whileSearching_seesOfferedAndBidCounts() {
+    when(sosRequestRepository.findById(sosId)).thenReturn(Optional.of(pendingSos));
+    when(sosMapper.toResponse(pendingSos)).thenReturn(sosResponse);
+    when(sosOfferRepository.countBySosId(sosId)).thenReturn(7L);
+    when(sosOfferRepository.countBySosIdAndBidAtIsNotNull(sosId)).thenReturn(3L);
+
+    SosRequestResponse result = sosService.getById(sosId, userId);
+
+    assertThat(result.offeredMechanicCount()).isEqualTo(7);
+    assertThat(result.bidCount()).isEqualTo(3);
+  }
+
+  // Counts are the customer's: a mechanic deciding whether to bid must not read the competition.
+  @Test
+  void getById_eligibleMechanic_neverSeesSearchCounts() {
+    UUID stranger = UUID.randomUUID();
+    when(sosRequestRepository.findById(sosId)).thenReturn(Optional.of(pendingSos));
+    when(sosMapper.toResponse(pendingSos)).thenReturn(sosResponse);
+    when(bidSosRepository.existsBySosRequestSosIdAndMechanicMechanicIdAndStatusIn(
+            sosId, stranger, LIVE_BIDS))
+        .thenReturn(true);
+
+    SosRequestResponse result = sosService.getById(sosId, stranger);
+
+    assertThat(result.offeredMechanicCount()).isNull();
+    assertThat(result.bidCount()).isNull();
+    verify(sosOfferRepository, never()).countBySosId(any());
+  }
+
   @Test
   void getById_notFound_throwsEntityNotFoundException() {
     when(sosRequestRepository.findById(sosId)).thenReturn(Optional.empty());
@@ -1370,6 +1457,7 @@ class SosServiceImplTest {
             null,
             null,
             true,
+            null,
             null,
             null,
             null);
@@ -1551,6 +1639,7 @@ class SosServiceImplTest {
             true,
             null,
             null,
+            null,
             null);
     when(sosRequestRepository.findById(sosId)).thenReturn(Optional.of(pendingSos));
     when(bidSosRepository.existsBySosRequestSosIdAndMechanicMechanicIdAndStatusIn(
@@ -1585,6 +1674,9 @@ class SosServiceImplTest {
         null,
         0,
         new UserResponse(userId, "Alice", "012", null, null, null),
+        null,
+        null,
+        null,
         null,
         null,
         null,
@@ -2168,9 +2260,24 @@ class SosServiceImplTest {
   }
 
   @Test
-  void cancel_withACompletionWaitingForApproval_closesItAsRejected() {
+  void cancel_inProgress_isRefused_andLeavesTheWaitingCompletionAlone() {
     SosRequest sos = sosAt(SosStatus.IN_PROGRESS);
-    SosStatusHistory waiting = waitingRequest(SosStatus.IN_PROGRESS, SosStatus.COMPLETED);
+    when(sosRequestRepository.findById(sosId)).thenReturn(Optional.of(sos));
+
+    assertThatThrownBy(() -> sosService.cancel(sosId, userId))
+        .isInstanceOf(ConflictException.class)
+        .hasMessage("Cannot cancel a request with status: IN_PROGRESS");
+
+    assertThat(sos.getStatus()).isEqualTo(SosStatus.IN_PROGRESS);
+    verify(sosRequestRepository, never()).save(any());
+    verify(sosStatusHistoryRepository, never()).saveAll(any());
+    verifyNoInteractions(billingTokenCutter, sosEventProducer, messagingTemplate);
+  }
+
+  @Test
+  void cancel_withAnArrivalWaitingForApproval_closesItAsRejected() {
+    SosRequest sos = sosAt(SosStatus.ON_THE_WAY);
+    SosStatusHistory waiting = waitingRequest(SosStatus.ON_THE_WAY, SosStatus.ARRIVED);
     stubCancel(sos, List.of(waiting));
 
     sosService.cancel(sosId, userId);
@@ -2229,8 +2336,8 @@ class SosServiceImplTest {
   // The closed row is the history evidence; no separate CANCELLED row is written (audit item 7).
   @Test
   void cancel_cancellationHistoryAndMechanicNotificationArePresent() {
-    SosRequest sos = sosAt(SosStatus.IN_PROGRESS);
-    SosStatusHistory waiting = waitingRequest(SosStatus.IN_PROGRESS, SosStatus.COMPLETED);
+    SosRequest sos = sosAt(SosStatus.ON_THE_WAY);
+    SosStatusHistory waiting = waitingRequest(SosStatus.ON_THE_WAY, SosStatus.ARRIVED);
     stubCancel(sos, List.of(waiting));
     UUID assigned = UUID.randomUUID();
     when(bidSosRepository.findFirstBySosRequestSosIdAndStatus(sosId, BidStatus.ACCEPTED))
@@ -2246,13 +2353,13 @@ class SosServiceImplTest {
     ArgumentCaptor<SosStatusUpdatedEvent> event =
         ArgumentCaptor.forClass(SosStatusUpdatedEvent.class);
     verify(sosEventProducer).publishStatusUpdated(event.capture());
-    assertThat(event.getValue().fromStatus()).isEqualTo(SosStatus.IN_PROGRESS);
+    assertThat(event.getValue().fromStatus()).isEqualTo(SosStatus.ON_THE_WAY);
     assertThat(event.getValue().toStatus()).isEqualTo(SosStatus.CANCELLED);
     verify(messagingTemplate)
         .convertAndSendToUser(
             eq(assigned.toString()),
             eq("/queue/sos-updates"),
-            eq(Map.of("type", "SOS_CANCELLED", "sosId", sosId, "fromStatus", "IN_PROGRESS")));
+            eq(Map.of("type", "SOS_CANCELLED", "sosId", sosId, "fromStatus", "ON_THE_WAY")));
     ArgumentCaptor<SosNotificationEvent> pushes =
         ArgumentCaptor.forClass(SosNotificationEvent.class);
     verify(sosEventProducer, times(2)).publishNotification(pushes.capture());
@@ -2499,6 +2606,51 @@ class SosServiceImplTest {
     verify(sosEventProducer)
         .publishNotification(
             argThat(n -> n.type().equals("MECHANIC_RELEASED") && n.recipientId().equals(userId)));
+  }
+
+  // The customer is told why: the reason and note go on the history row and on the frame.
+  @Test
+  void release_withAReason_keepsItOnTheHistoryRowAndTellsTheCustomer() {
+    SosRequest sos = releasableSos(SosStatus.ON_THE_WAY);
+    acceptedBidOfAssignedMechanic(sos);
+
+    sosService.releaseByMechanic(
+        sosId, mechanicId, ReleaseReason.NO_PARTS_OR_TOOLS, "no jack in the van");
+
+    ArgumentCaptor<SosStatusHistory> history = ArgumentCaptor.forClass(SosStatusHistory.class);
+    verify(sosStatusHistoryRepository).save(history.capture());
+    assertThat(history.getValue().getReleaseReason()).isEqualTo(ReleaseReason.NO_PARTS_OR_TOOLS);
+    assertThat(history.getValue().getReleaseNote()).isEqualTo("no jack in the van");
+    verify(messagingTemplate)
+        .convertAndSendToUser(
+            eq(userId.toString()),
+            eq("/queue/sos-updates"),
+            eq(
+                Map.of(
+                    "type",
+                    "MECHANIC_RELEASED",
+                    "sosId",
+                    sosId,
+                    "fromStatus",
+                    "ON_THE_WAY",
+                    "reason",
+                    "NO_PARTS_OR_TOOLS",
+                    "note",
+                    "no jack in the van")));
+  }
+
+  // An older app sends no body: the release works exactly as before, with no reason stored.
+  @Test
+  void release_withNoReason_storesNoneOnTheHistoryRow() {
+    SosRequest sos = releasableSos(SosStatus.ACCEPTED);
+    acceptedBidOfAssignedMechanic(sos);
+
+    sosService.releaseByMechanic(sosId, mechanicId);
+
+    ArgumentCaptor<SosStatusHistory> history = ArgumentCaptor.forClass(SosStatusHistory.class);
+    verify(sosStatusHistoryRepository).save(history.capture());
+    assertThat(history.getValue().getReleaseReason()).isNull();
+    assertThat(history.getValue().getReleaseNote()).isNull();
   }
 
   @Test

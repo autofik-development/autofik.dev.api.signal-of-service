@@ -38,6 +38,7 @@ class MechanicLocationWriterTest {
 
   @Mock MechanicRepository mechanicRepository;
   @Mock BidSosRepository bidSosRepository;
+  @Mock com.autofik.sos.repository.SosRequestRepository sosRequestRepository;
   @Mock StringRedisTemplate redisTemplate;
 
   @Spy
@@ -159,6 +160,84 @@ class MechanicLocationWriterTest {
     assertThat(writer.persistAndResolveSos(mechanicId, LAT, LNG, sosId)).isEqualTo(sosId);
 
     verify(bidSosRepository, never()).findActiveJob(any());
+  }
+
+  // The distance to the customer is summed from persisted pings that name their ticket; the
+  // statement itself checks the mechanic holds it and the ticket is ON_THE_WAY.
+  @Test
+  void persistedPing_withASosId_addsTheTravelledDistanceBeforeStoringTheNewPosition() {
+    when(bidSosRepository.isAssignedToActiveJob(mechanicId, sosId)).thenReturn(true);
+
+    writer.persistAndResolveSos(mechanicId, LAT, LNG, sosId);
+
+    org.mockito.InOrder order = inOrder(sosRequestRepository, mechanicRepository);
+    order.verify(sosRequestRepository).addTravelled(sosId, mechanicId, LAT, LNG, 20, 3000);
+    order
+        .verify(mechanicRepository)
+        .updateLocation(
+            eq(mechanicId),
+            anyDouble(),
+            anyDouble(),
+            anyString(),
+            anyDouble(),
+            any(LocalDateTime.class));
+  }
+
+  // Most pings are the plain "I am online" kind and name no ticket: the writer finds the job, and
+  // asks for it once, not once for the distance and again for the broadcast.
+  @Test
+  void persistedPing_withNoSosId_butAnActiveJob_addsTheDistanceForThatJob() {
+    SosRequest sosRequest = mock(SosRequest.class);
+    when(sosRequest.getSosId()).thenReturn(sosId);
+    BidSos activeBid = mock(BidSos.class);
+    when(activeBid.getSosRequest()).thenReturn(sosRequest);
+    when(bidSosRepository.findActiveJob(mechanicId)).thenReturn(Optional.of(activeBid));
+
+    UUID resolved = writer.persistAndResolveSos(mechanicId, LAT, LNG, null);
+
+    assertThat(resolved).isEqualTo(sosId);
+    verify(sosRequestRepository).addTravelled(sosId, mechanicId, LAT, LNG, 20, 3000);
+    verify(bidSosRepository, times(1)).findActiveJob(mechanicId);
+  }
+
+  @Test
+  void persistedPing_withNoSosId_andNoActiveJob_addsNoDistance() {
+    when(bidSosRepository.findActiveJob(mechanicId)).thenReturn(Optional.empty());
+
+    assertThat(writer.persistAndResolveSos(mechanicId, LAT, LNG, null)).isNull();
+
+    verifyNoInteractions(sosRequestRepository);
+    verify(bidSosRepository, times(1)).findActiveJob(mechanicId);
+  }
+
+  @Test
+  void throttledPing_withASosId_addsNoDistance() {
+    when(valueOps.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(false);
+    when(bidSosRepository.isAssignedToActiveJob(mechanicId, sosId)).thenReturn(true);
+
+    writer.persistAndResolveSos(mechanicId, LAT, LNG, sosId);
+
+    verifyNoInteractions(sosRequestRepository);
+  }
+
+  // A failing distance update must never cost the mechanic their location ping.
+  @Test
+  void aFailingDistanceUpdate_doesNotLoseThePing() {
+    when(bidSosRepository.isAssignedToActiveJob(mechanicId, sosId)).thenReturn(true);
+    when(sosRequestRepository.addTravelled(
+            any(), any(), anyDouble(), anyDouble(), anyDouble(), anyDouble()))
+        .thenThrow(new RuntimeException("lock timeout"));
+
+    assertThat(writer.persistAndResolveSos(mechanicId, LAT, LNG, sosId)).isEqualTo(sosId);
+
+    verify(mechanicRepository)
+        .updateLocation(
+            eq(mechanicId),
+            anyDouble(),
+            anyDouble(),
+            anyString(),
+            anyDouble(),
+            any(LocalDateTime.class));
   }
 
   @Test

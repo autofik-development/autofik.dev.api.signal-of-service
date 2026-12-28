@@ -39,13 +39,13 @@ class ControllerDelegationTest {
     when(service.getHistory(sosId, callerId)).thenReturn(entries);
     when(service.proposeArrival(sosId, callerId)).thenReturn(history);
     when(service.reportCustomerNoShow(sosId, callerId)).thenReturn(response);
-    when(service.releaseByMechanic(sosId, callerId)).thenReturn(response);
+    when(service.releaseByMechanic(sosId, callerId, null, null)).thenReturn(response);
     when(service.confirmStillComing(sosId, callerId)).thenReturn(response);
 
     assertThat(controller.getHistory(sosId, driver)).isSameAs(entries);
     assertThat(controller.proposeArrival(sosId, mechanic)).isSameAs(history);
     assertThat(controller.reportCustomerNoShow(sosId, mechanic)).isSameAs(response);
-    assertThat(controller.releaseByMechanic(sosId, mechanic)).isSameAs(response);
+    assertThat(controller.releaseByMechanic(sosId, null, mechanic)).isSameAs(response);
     assertThat(controller.confirmStillComing(sosId, mechanic)).isSameAs(response);
   }
 

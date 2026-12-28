@@ -93,6 +93,12 @@ public class SosRequest {
   @Builder.Default
   private int rebroadcastCount = 0;
 
+  // Metres the assigned mechanic has driven since accepting, summed from their pings while
+  // ON_THE_WAY. Approximate: pings are sampled, so a winding road reads a little short.
+  @Column(name = "travelled_m", nullable = false)
+  @Builder.Default
+  private long travelledM = 0L;
+
   // Optional user-defined cap on how far to broadcast this SOS. null = no limit (mechanic's
   // service_radius_km is the only constraint). Max enforced at the DTO layer (20 km).
   @Column(name = "broadcast_radius_km")

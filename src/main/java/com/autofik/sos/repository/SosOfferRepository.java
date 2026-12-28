@@ -41,6 +41,12 @@ public interface SosOfferRepository extends JpaRepository<SosOffer, UUID> {
       nativeQuery = true)
   int recordBid(@Param("sosId") UUID sosId, @Param("mechanicId") UUID mechanicId);
 
+  /** Mechanics offered this ticket, for the customer's search screen. */
+  long countBySosId(UUID sosId);
+
+  /** Of those, the ones that have bid at least once. */
+  long countBySosIdAndBidAtIsNotNull(UUID sosId);
+
   default void recordOffered(UUID sosId, Collection<UUID> mechanicIds) {
     recordOffered(sosId, mechanicIds.toArray(UUID[]::new));
   }

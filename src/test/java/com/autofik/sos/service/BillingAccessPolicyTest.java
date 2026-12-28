@@ -12,6 +12,7 @@ import com.autofik.sos.exception.PlanRequiredException.Reason;
 import com.autofik.sos.security.CallerRole;
 import com.autofik.sos.service.impl.BillingAccessPolicy;
 import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /** The three access checks, in order, plus billing's own verdict. */
@@ -19,6 +20,11 @@ class BillingAccessPolicyTest {
 
   private final BillingConfig config = new BillingConfig();
   private final BillingAccessPolicy policy = new BillingAccessPolicy(config);
+
+  @BeforeEach
+  void amounts() {
+    config.setTokenAmounts(new BillingConfig.TokenAmounts(20, 20, 20));
+  }
 
   private static Data plan(String tier, Integer tokens, Boolean expired, Boolean canUse) {
     return new Data("u", "b", "plan_" + tier, tier, tokens, expired, canUse);
@@ -32,7 +38,7 @@ class BillingAccessPolicyTest {
 
   @Test
   void aValidPlanWithTokens_passes() {
-    assertThatCode(() -> policy.check(CallerRole.USER, plan("Pro", 3, false, true)))
+    assertThatCode(() -> policy.check(CallerRole.USER, plan("Pro", 20, false, true)))
         .doesNotThrowAnyException();
   }
 
@@ -47,12 +53,12 @@ class BillingAccessPolicyTest {
     config.getAllowedTiers().setCustomer(List.of("Pro"));
     config.getAllowedTiers().setMechanic(List.of("Active"));
 
-    assertThatCode(() -> policy.check(CallerRole.USER, plan("pro", 3, false, true)))
+    assertThatCode(() -> policy.check(CallerRole.USER, plan("pro", 20, false, true)))
         .as("tier match ignores case")
         .doesNotThrowAnyException();
-    assertThat(refusal(CallerRole.USER, plan("Free", 3, false, true)))
+    assertThat(refusal(CallerRole.USER, plan("Free", 20, false, true)))
         .isEqualTo(Reason.TIER_NOT_ALLOWED);
-    assertThat(refusal(CallerRole.MECHANIC, plan("Pro", 3, false, true)))
+    assertThat(refusal(CallerRole.MECHANIC, plan("Pro", 20, false, true)))
         .as("the customer list does not apply to a mechanic")
         .isEqualTo(Reason.TIER_NOT_ALLOWED);
   }
@@ -60,20 +66,20 @@ class BillingAccessPolicyTest {
   @Test
   void thePlanIdCountsAsMuchAsTheTier() {
     config.getAllowedTiers().setCustomer(List.of("plan_Pro"));
-    assertThatCode(() -> policy.check(CallerRole.USER, plan("Pro", 3, false, true)))
+    assertThatCode(() -> policy.check(CallerRole.USER, plan("Pro", 20, false, true)))
         .doesNotThrowAnyException();
   }
 
   @Test
   void anUnsetTierList_allowsEveryTier() {
     config.getAllowedTiers().setCustomer(null);
-    assertThatCode(() -> policy.check(CallerRole.USER, plan("Anything", 3, false, true)))
+    assertThatCode(() -> policy.check(CallerRole.USER, plan("Anything", 20, false, true)))
         .doesNotThrowAnyException();
   }
 
   @Test
   void anEmptyTierList_allowsEveryTier() {
-    assertThatCode(() -> policy.check(CallerRole.USER, plan("Anything", 3, false, true)))
+    assertThatCode(() -> policy.check(CallerRole.USER, plan("Anything", 20, false, true)))
         .doesNotThrowAnyException();
   }
 
@@ -85,8 +91,28 @@ class BillingAccessPolicyTest {
   }
 
   @Test
+  void aBalanceBelowTheLargestCharge_isRefused_perRole() {
+    config.setTokenAmounts(new BillingConfig.TokenAmounts(20, 25, 30));
+
+    assertThat(refusal(CallerRole.USER, plan("Pro", 24, false, true))).isEqualTo(Reason.NO_TOKENS);
+    assertThatCode(() -> policy.check(CallerRole.USER, plan("Pro", 25, false, true)))
+        .as("exactly the cancel amount is enough")
+        .doesNotThrowAnyException();
+    assertThat(refusal(CallerRole.MECHANIC, plan("Pro", 29, false, true)))
+        .isEqualTo(Reason.NO_TOKENS);
+    assertThatCode(() -> policy.check(CallerRole.MECHANIC, plan("Pro", 30, false, true)))
+        .as("exactly the release amount is enough")
+        .doesNotThrowAnyException();
+
+    config.setTokenAmounts(new BillingConfig.TokenAmounts(20, 5, 5));
+    assertThat(refusal(CallerRole.USER, plan("Pro", 19, false, true)))
+        .as("completion costs more than a cancel")
+        .isEqualTo(Reason.NO_TOKENS);
+  }
+
+  @Test
   void billingsOwnNo_isRefusedLast() {
-    assertThat(refusal(CallerRole.USER, plan("Pro", 3, false, false)))
+    assertThat(refusal(CallerRole.USER, plan("Pro", 20, false, false)))
         .isEqualTo(Reason.NOT_ENTITLED);
   }
 
@@ -97,7 +123,7 @@ class BillingAccessPolicyTest {
             .handlePlanRequired(new PlanRequiredException(Reason.NO_TOKENS));
 
     assertThat(response.status()).isEqualTo(403);
-    assertThat(response.message()).isEqualTo("No tokens left");
+    assertThat(response.message()).isEqualTo("Not enough tokens");
     assertThat(response.details()).containsEntry("reason", "NO_TOKENS");
   }
 

@@ -4,6 +4,7 @@ import com.autofik.sos.domain.enums.SosStatus;
 import com.autofik.sos.dto.request.ApproveStatusChangeRequest;
 import com.autofik.sos.dto.request.CreateSosRequest;
 import com.autofik.sos.dto.request.ProposeStatusChangeRequest;
+import com.autofik.sos.dto.request.ReleaseJobRequest;
 import com.autofik.sos.dto.response.MechanicSummaryResponse;
 import com.autofik.sos.dto.response.SosRequestResponse;
 import com.autofik.sos.dto.response.SosStatusHistoryEntry;
@@ -134,11 +135,18 @@ public class SosController {
   }
 
   // PATCH /api/v1/sos/{sosId}/mechanic-release — Assigned mechanic backs out before ARRIVED; the
-  // SOS goes back to PENDING and is offered again to other mechanics
+  // SOS goes back to PENDING and is offered again to other mechanics. The body (a reason and an
+  // optional note) is optional.
   @PatchMapping("/{sosId}/mechanic-release")
   public SosRequestResponse releaseByMechanic(
-      @PathVariable UUID sosId, @AuthMechanic CurrentUser mechanic) {
-    return sosService.releaseByMechanic(sosId, mechanic.id());
+      @PathVariable UUID sosId,
+      @RequestBody(required = false) @Valid ReleaseJobRequest body,
+      @AuthMechanic CurrentUser mechanic) {
+    return sosService.releaseByMechanic(
+        sosId,
+        mechanic.id(),
+        body == null ? null : body.reason(),
+        body == null ? null : body.note());
   }
 
   // PATCH /api/v1/sos/{sosId}/still-coming — Assigned mechanic answers "are you still coming?" with
@@ -171,7 +179,7 @@ public class SosController {
     return sosService.approveStatusChange(request);
   }
 
-  // PATCH /api/v1/sos/{sosId}/cancel — Driver cancels their own active SOS request
+  // PATCH /api/v1/sos/{sosId}/cancel — Driver cancels their own SOS request, up to ARRIVED
   @PatchMapping("/{sosId}/cancel")
   @PreAuthorize("hasRole('USER')")
   public SosRequestResponse cancel(@PathVariable UUID sosId, @AuthUser CurrentUser caller) {

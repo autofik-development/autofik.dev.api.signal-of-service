@@ -8,6 +8,7 @@ import com.autofik.sos.domain.entity.User;
 import com.autofik.sos.domain.entity.Vehicle;
 import com.autofik.sos.domain.enums.ApprovedStatus;
 import com.autofik.sos.domain.enums.BidStatus;
+import com.autofik.sos.domain.enums.ReleaseReason;
 import com.autofik.sos.domain.enums.SosStatus;
 import com.autofik.sos.dto.event.BidRejectedEvent;
 import com.autofik.sos.dto.event.SosCreatedEvent;
@@ -55,6 +56,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -94,13 +96,14 @@ public class SosServiceImpl implements SosService {
 
   // State-machine guard: only transitions listed here are allowed.
   // COMPLETED and EXPIRED are terminal states — they have no outgoing transitions.
+  // IN_PROGRESS has no CANCELLED: once the repair has started, the customer cannot cancel.
   private static final Map<SosStatus, Set<SosStatus>> VALID_TRANSITIONS =
       Map.of(
           SosStatus.PENDING, Set.of(SosStatus.ACCEPTED, SosStatus.CANCELLED),
           SosStatus.ACCEPTED, Set.of(SosStatus.ON_THE_WAY, SosStatus.CANCELLED),
           SosStatus.ON_THE_WAY, Set.of(SosStatus.ARRIVED, SosStatus.CANCELLED),
           SosStatus.ARRIVED, Set.of(SosStatus.IN_PROGRESS, SosStatus.CANCELLED),
-          SosStatus.IN_PROGRESS, Set.of(SosStatus.COMPLETED, SosStatus.CANCELLED));
+          SosStatus.IN_PROGRESS, Set.of(SosStatus.COMPLETED));
 
   // Resolution 7 ≈ 5 km² per H3 cell — fixed by what is stored in current_h3_index on Mechanic.
   // Changing this would require a schema + data migration; kRing radius is the adaptive variable
@@ -732,17 +735,27 @@ public class SosServiceImpl implements SosService {
     if (!owner && !assigned) {
       return response.withoutParties();
     }
+    // The search screen shows "7 mechanics in range, 3 responded" while the ticket is still open.
+    if (owner && sos.getStatus() == SosStatus.PENDING) {
+      return response.withSearchCounts(
+          (int) sosOfferRepository.countBySosId(sosId),
+          (int) sosOfferRepository.countBySosIdAndBidAtIsNotNull(sosId));
+    }
     // The owner needs the historyId of a waiting request to answer it: completion while the job is
     // IN_PROGRESS, arrival while the mechanic is still ON_THE_WAY (the field keeps its old name).
     // The push and the COMPLETION_REQUESTED / ARRIVAL_REQUESTED frame carry it too, but a missed
     // frame must not leave the job stuck.
+    // The assigned mechanic gets the same deadline for their "waiting for customer" countdown, but
+    // not the historyId: only the customer can answer the request.
     if ((sos.getStatus() == SosStatus.IN_PROGRESS || sos.getStatus() == SosStatus.ON_THE_WAY)
-        && sos.getUser().getUserId().equals(callerId)) {
+        && (owner || assigned)) {
       return sosStatusHistoryRepository
           .findFirstBySosRequestSosIdAndApprovedStatusOrderByChangeAtDesc(
               sosId, ApprovedStatus.PENDING_APPROVAL)
           .map(
-              history -> response.withPendingCompletion(history.getId(), approvalDeadline(history)))
+              history ->
+                  response.withPendingCompletion(
+                      owner ? history.getId() : null, approvalDeadline(history)))
           .orElse(response);
     }
     return response;
@@ -1334,7 +1347,7 @@ public class SosServiceImpl implements SosService {
     }
   }
 
-  /** Terminates an outstanding ticket before work completion. */
+  /** Customer cancel: allowed until the mechanic starts the repair (IN_PROGRESS). */
   @Override
   @Transactional
   public SosRequestResponse cancel(UUID sosId, UUID userId) {
@@ -1345,7 +1358,7 @@ public class SosServiceImpl implements SosService {
       throw new AccessDeniedException("You can only cancel your own SOS request");
     }
     SosStatus fromStatus = sos.getStatus();
-    if (!VALID_TRANSITIONS.containsKey(fromStatus)) {
+    if (!VALID_TRANSITIONS.getOrDefault(fromStatus, Set.of()).contains(SosStatus.CANCELLED)) {
       throw new ConflictException("Cannot cancel a request with status: " + fromStatus);
     }
     sos.setStatus(SosStatus.CANCELLED);
@@ -1647,7 +1660,10 @@ public class SosServiceImpl implements SosService {
         base.vehicle(),
         mechanic,
         null,
-        null);
+        null,
+        null,
+        null,
+        base.travelledMeters());
   }
 
   // One query for the whole page instead of one per row.
@@ -2082,7 +2098,12 @@ public class SosServiceImpl implements SosService {
     }
   }
 
-  private record Released(SosRequest sos, SosStatus fromStatus, SosRequestResponse response) {}
+  private record Released(
+      SosRequest sos,
+      SosStatus fromStatus,
+      SosRequestResponse response,
+      ReleaseReason reason,
+      String note) {}
 
   /**
    * The assigned mechanic backs out before ARRIVED: the ticket goes back to PENDING with a fresh
@@ -2090,8 +2111,10 @@ public class SosServiceImpl implements SosService {
    * then timer, frames and fan-out, none of which may turn a committed release into a 500.
    */
   @Override
-  public SosRequestResponse releaseByMechanic(UUID sosId, UUID mechanicId) {
-    Released released = transactionTemplate.execute(status -> releaseJob(sosId, mechanicId));
+  public SosRequestResponse releaseByMechanic(
+      UUID sosId, UUID mechanicId, ReleaseReason reason, String note) {
+    Released released =
+        transactionTemplate.execute(status -> releaseJob(sosId, mechanicId, reason, note));
     finishRelease(released, mechanicId, false);
     return released.response();
   }
@@ -2120,13 +2143,17 @@ public class SosServiceImpl implements SosService {
               SosStatus.PENDING,
               LocalDateTime.now()));
       String type = noShow ? "MECHANIC_NO_SHOW" : "MECHANIC_RELEASED";
+      // The reason and note are the mechanic's own words about why; absent when they gave none.
+      Map<String, Object> frame = new LinkedHashMap<>();
+      frame.put("type", type);
+      frame.put("sosId", sosId);
+      frame.put("fromStatus", released.fromStatus().name());
+      if (released.reason() != null) frame.put("reason", released.reason().name());
+      if (released.note() != null) frame.put("note", released.note());
       AfterCommit.run(
           () ->
               messagingTemplate.convertAndSendToUser(
-                  userId.toString(),
-                  "/queue/sos-updates",
-                  Map.of(
-                      "type", type, "sosId", sosId, "fromStatus", released.fromStatus().name())));
+                  userId.toString(), "/queue/sos-updates", frame));
       sosEventProducer.publishNotification(
           new SosNotificationEvent(
               type,
@@ -2167,7 +2194,7 @@ public class SosServiceImpl implements SosService {
   }
 
   // Runs inside the transaction opened by releaseByMechanic(); keep external calls out of it.
-  private Released releaseJob(UUID sosId, UUID mechanicId) {
+  private Released releaseJob(UUID sosId, UUID mechanicId, ReleaseReason reason, String note) {
     // RACE GUARD: the ticket lock a cancel, an ARRIVED update and a bid decision also take, so
     // whoever comes second sees the status the first one committed.
     sosRequestRepository.lockStatus(sosId);
@@ -2188,12 +2215,12 @@ public class SosServiceImpl implements SosService {
           "A job can only be released before ARRIVED, current status: " + fromStatus);
     }
 
-    return applyRelease(sos, bid);
+    return applyRelease(sos, bid, reason, note);
   }
 
   // The write of a release, shared by the mechanic's own release and the no-show sweep. Runs inside
   // a transaction that already holds the ticket lock.
-  private Released applyRelease(SosRequest sos, BidSos bid) {
+  private Released applyRelease(SosRequest sos, BidSos bid, ReleaseReason reason, String note) {
     UUID sosId = sos.getSosId();
     SosStatus fromStatus = sos.getStatus();
     LocalDateTime now = LocalDateTime.now();
@@ -2228,9 +2255,11 @@ public class SosServiceImpl implements SosService {
             .proposedAt(now)
             .approvedStatus(ApprovedStatus.ACCEPTED)
             .approveAt(now)
+            .releaseReason(reason)
+            .releaseNote(note)
             .build());
 
-    return new Released(sos, fromStatus, toResponseWithMechanic(sos));
+    return new Released(sos, fromStatus, toResponseWithMechanic(sos), reason, note);
   }
 
   private record NoShowStep(boolean nudge, Released released) {}
@@ -2330,7 +2359,7 @@ public class SosServiceImpl implements SosService {
       return null; // asked, still within the time to answer
     }
     log.warn("SOS {}: mechanic {} stopped moving and did not answer, releasing", sosId, mechanicId);
-    return new NoShowStep(false, applyRelease(sos, bid));
+    return new NoShowStep(false, applyRelease(sos, bid, null, null));
   }
 
   private void markNudged(UUID sosId, UUID mechanicId) {

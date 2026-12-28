@@ -1,6 +1,7 @@
 package com.autofik.sos.domain.entity;
 
 import com.autofik.sos.domain.enums.ApprovedStatus;
+import com.autofik.sos.domain.enums.ReleaseReason;
 import com.autofik.sos.domain.enums.SosStatus;
 import jakarta.persistence.*;
 import java.time.LocalDateTime;
@@ -67,6 +68,14 @@ public class SosStatusHistory {
   @Enumerated(EnumType.STRING)
   @Column(name = "approved_status")
   private ApprovedStatus approvedStatus;
+
+  // Only on a mechanic release: why they backed out, and an optional short note.
+  @Enumerated(EnumType.STRING)
+  @Column(name = "release_reason")
+  private ReleaseReason releaseReason;
+
+  @Column(name = "release_note")
+  private String releaseNote;
 
   // Mechanic always proposes the status change
   @ManyToOne(fetch = FetchType.LAZY)

@@ -23,16 +23,19 @@ import com.autofik.sos.dto.external.DistanceInfo;
 import com.autofik.sos.dto.request.CreateBidRequest;
 import com.autofik.sos.dto.request.UpdateBidStatusRequest;
 import com.autofik.sos.dto.response.BidSosResponse;
+import com.autofik.sos.dto.response.MechanicResponse;
 import com.autofik.sos.kafka.producer.SosEventProducer;
 import com.autofik.sos.mapper.BidSosMapper;
 import com.autofik.sos.repository.BidSosRepository;
 import com.autofik.sos.repository.MechanicRepository;
 import com.autofik.sos.repository.SosRequestRepository;
+import com.autofik.sos.repository.projection.MechanicJobCount;
 import com.autofik.sos.service.impl.BidServiceImpl;
 import jakarta.persistence.EntityNotFoundException;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -418,6 +421,43 @@ class BidServiceImplTest {
     assertThat(bidService.getBySosRequest(sosId, null, userId)).containsExactly(bidResponse);
   }
 
+  // The bid card shows "N jobs": one grouped query for the whole list, 0 for a mechanic with none.
+  @Test
+  void getBySosRequest_addsCompletedJobsFromOneGroupedQuery() {
+    UUID otherMechanicId = UUID.randomUUID();
+    BidSosResponse first = bidWithMechanic(mechanicId);
+    BidSosResponse second = bidWithMechanic(otherMechanicId);
+    when(sosRequestRepository.findById(sosId)).thenReturn(Optional.of(pendingSos));
+    when(bidSosRepository.findBySosRequestSosId(sosId)).thenReturn(List.of(bid));
+    when(bidSosMapper.toResponseList(List.of(bid))).thenReturn(List.of(first, second));
+    when(bidSosRepository.countCompletedJobs(Set.of(mechanicId, otherMechanicId)))
+        .thenReturn(List.of(new MechanicJobCount(mechanicId, 124L)));
+
+    List<BidSosResponse> result = bidService.getBySosRequest(sosId, null, userId);
+
+    assertThat(result.get(0).mechanic().completedJobs()).isEqualTo(124L);
+    assertThat(result.get(1).mechanic().completedJobs()).isZero();
+    verify(bidSosRepository, times(1)).countCompletedJobs(any());
+  }
+
+  private static BidSosResponse bidWithMechanic(UUID id) {
+    MechanicResponse m =
+        new MechanicResponse(
+            id, "Bob", null, null, null, null, null, null, null, null, true, null, null, null,
+            null);
+    return new BidSosResponse(
+        UUID.randomUUID(),
+        BigDecimal.TEN,
+        BidStatus.PENDING,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        m);
+  }
+
   // The full list is a rival's price sheet — a mechanic gets their own bid and nothing else.
   @Test
   void getBySosRequest_otherMechanic_seesNoBids() {
@@ -496,7 +536,7 @@ class BidServiceImplTest {
         withMech
             ? new com.autofik.sos.dto.response.MechanicResponse(
                 null, null, null, null, null, null, null, null, avgRate, null, null, null, null,
-                null)
+                null, null)
             : null;
     return new BidSosResponse(
         UUID.randomUUID(),
