@@ -4,6 +4,7 @@ import com.autofik.sos.domain.enums.SosStatus;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import java.time.LocalDateTime;
 import java.util.UUID;
+import lombok.With;
 
 public record SosRequestResponse(
     UUID sosId,
@@ -40,7 +41,14 @@ public record SosRequestResponse(
     Integer bidCount,
     // Metres the assigned mechanic has driven since accepting, summed from their location pings
     // while ON_THE_WAY. Approximate: pings are sampled, so a winding road reads a little short.
-    Long travelledMeters) {
+    Long travelledMeters,
+    // Tokens this job charged the caller, never the other side: set on the cancel, release and
+    // completion-approval answers, and on GET /sos/{id} once the job is COMPLETED or CANCELLED. 0
+    // when Billing refused or skipped the charge, null when nothing was owed.
+    @With Integer tokensCharged,
+    // What the next step would charge the caller, before they confirm it. Only set on GET
+    // /sos/{id} for the owner and the assigned mechanic, while the job is active.
+    @With TokenCost tokenCost) {
 
   public SosRequestResponse withPendingCompletion(UUID historyId, LocalDateTime approveBy) {
     return new SosRequestResponse(
@@ -66,7 +74,9 @@ public record SosRequestResponse(
         approveBy,
         offeredMechanicCount,
         bidCount,
-        travelledMeters);
+        travelledMeters,
+        tokensCharged,
+        tokenCost);
   }
 
   public SosRequestResponse withSearchCounts(int offeredMechanicCount, int bidCount) {
@@ -93,7 +103,9 @@ public record SosRequestResponse(
         pendingCompletionApproveBy,
         offeredMechanicCount,
         bidCount,
-        travelledMeters);
+        travelledMeters,
+        tokensCharged,
+        tokenCost);
   }
 
   /** The ticket without the customer and the assigned mechanic: what a bidding mechanic sees. */
@@ -121,6 +133,8 @@ public record SosRequestResponse(
         pendingCompletionApproveBy,
         null,
         null,
-        travelledMeters);
+        travelledMeters,
+        null,
+        null);
   }
 }

@@ -20,6 +20,7 @@ import com.autofik.sos.domain.entity.BillingTokenCut.Side;
 import com.autofik.sos.domain.entity.BillingTokenCut.State;
 import com.autofik.sos.domain.entity.User;
 import com.autofik.sos.dto.external.BillingConsumeResponse;
+import com.autofik.sos.dto.response.TokenCost;
 import com.autofik.sos.exception.PlanRequiredException;
 import com.autofik.sos.exception.ServiceUnavailableException;
 import com.autofik.sos.repository.BillingTokenCutRepository;
@@ -333,5 +334,70 @@ class BillingTokenCutterLedgerTest {
     cutter(true, false).sweep();
 
     verifyNoInteractions(cuts, client);
+  }
+
+  // ── tokensCharged ──────────────────────────────────────────────────────────
+
+  private void ledgerHolds(BillingTokenCut... rows) {
+    when(cuts.findAllById(any())).thenReturn(List.of(rows));
+  }
+
+  @Test
+  void tokensCharged_countsOnlyTheCallersOwnRow() {
+    BillingTokenCut mechanicRow = row(0, now);
+    mechanicRow.setBilledId(mechanicId);
+    mechanicRow.setAmount(15);
+    ledgerHolds(row(0, now), mechanicRow);
+
+    assertThat(cutter.tokensCharged(sosId, userId)).isEqualTo(20);
+    assertThat(cutter.tokensCharged(sosId, mechanicId)).isEqualTo(15);
+    assertThat(cutter.tokensCharged(sosId, UUID.randomUUID())).isNull();
+  }
+
+  @Test
+  void tokensCharged_isZero_whenTheCutDidNotHappen() {
+    for (State state : List.of(State.REFUSED, State.SKIPPED, State.GAVE_UP)) {
+      BillingTokenCut row = row(1, now);
+      row.setState(state);
+      ledgerHolds(row);
+
+      assertThat(cutter.tokensCharged(sosId, userId)).as(state.name()).isZero();
+    }
+  }
+
+  @Test
+  void tokensCharged_ledgerOff_isUnknown() {
+    assertThat(cutter(false, false).tokensCharged(sosId, userId)).isNull();
+
+    verifyNoInteractions(cuts);
+  }
+
+  @Test
+  void tokensCharged_looksUpTheIdsTheCancelAndReleaseWrote() {
+    cutter.onCancelled(sosId, userId);
+    cutter.onReleased(sosId, mechanicId);
+    cutter.tokensCharged(sosId, mechanicId);
+
+    verify(cuts)
+        .findAllById(
+            List.of(
+                sosId + ":customer",
+                sosId + ":mechanic",
+                sosId + ":customer:cancel",
+                sosId + ":mr:" + mechanicId));
+  }
+
+  // ── tokenCost ──────────────────────────────────────────────────────────────
+
+  @Test
+  void tokenCost_quotesOnlyWhatWouldBeCharged() {
+    assertThat(cutter.tokenCost(true, false)).isEqualTo(new TokenCost(15, null, 20));
+    assertThat(cutter.tokenCost(false, true)).isEqualTo(new TokenCost(null, 10, 20));
+    assertThat(cutter(false, false).tokenCost(true, true))
+        .as("without the ledger only a completion is charged")
+        .isEqualTo(new TokenCost(null, null, 20));
+
+    config.setEnabled(false);
+    assertThat(cutter.tokenCost(true, true)).isNull();
   }
 }

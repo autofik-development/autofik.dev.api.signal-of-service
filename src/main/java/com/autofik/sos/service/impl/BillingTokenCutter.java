@@ -7,6 +7,7 @@ import com.autofik.sos.domain.entity.BillingTokenCut.Side;
 import com.autofik.sos.domain.entity.BillingTokenCut.State;
 import com.autofik.sos.domain.entity.Mechanic;
 import com.autofik.sos.domain.entity.User;
+import com.autofik.sos.dto.response.TokenCost;
 import com.autofik.sos.exception.PlanRequiredException;
 import com.autofik.sos.repository.BillingTokenCutRepository;
 import com.autofik.sos.repository.MechanicRepository;
@@ -17,6 +18,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.LongSupplier;
@@ -205,7 +207,7 @@ public class BillingTokenCutter {
    */
   public void onCancelled(UUID sosId, UUID customerId) {
     charge(
-        sosId + ":customer:cancel",
+        cancelId(sosId),
         sosId,
         Side.CUSTOMER,
         customerId,
@@ -219,12 +221,56 @@ public class BillingTokenCutter {
    */
   public void onReleased(UUID sosId, UUID mechanicId) {
     charge(
-        sosId + ":mr:" + mechanicId,
+        releaseId(sosId, mechanicId),
         sosId,
         Side.MECHANIC,
         mechanicId,
         Reason.RELEASED,
         amounts.getReleased());
+  }
+
+  /**
+   * What each step still open to the caller would charge them, from the configured amounts; null
+   * when billing is off. A cancel or release only charges through the ledger, a completion always.
+   */
+  public TokenCost tokenCost(boolean canCancel, boolean canRelease) {
+    if (!billingConfig.isEnabled()) {
+      return null;
+    }
+    return new TokenCost(
+        canCancel && ledgerEnabled ? amounts.getCancelled() : null,
+        canRelease && ledgerEnabled ? amounts.getReleased() : null,
+        amounts.getCompleted());
+  }
+
+  /**
+   * Tokens this job charged {@code billedId}, from the ledger; no Billing call. A cut still waiting
+   * to reach Billing counts, one that Billing refused, or that was skipped or given up, does not.
+   * Null when nothing is recorded: billing or the ledger is off, or this caller owes nothing.
+   */
+  public Integer tokensCharged(UUID sosId, UUID billedId) {
+    if (!ledgerEnabled) {
+      return null;
+    }
+    // By primary key: sos_id has no index of its own.
+    List<BillingTokenCut> rows =
+        cuts
+            .findAllById(
+                List.of(
+                    requestId(sosId, Side.CUSTOMER),
+                    requestId(sosId, Side.MECHANIC),
+                    cancelId(sosId),
+                    releaseId(sosId, billedId)))
+            .stream()
+            .filter(row -> row.getBilledId().equals(billedId))
+            .toList();
+    if (rows.isEmpty()) {
+      return null;
+    }
+    return rows.stream()
+        .filter(row -> row.getState() == State.DUE || row.getState() == State.CUT)
+        .mapToInt(this::amountOf)
+        .sum();
   }
 
   private void charge(
@@ -302,12 +348,7 @@ public class BillingTokenCutter {
             ? customerRole(row.getBilledId())
             : mechanicRole(row.getBilledId());
     try {
-      var cut =
-          client.consume(
-              row.getBilledId(),
-              id,
-              role,
-              row.getAmount() != null ? row.getAmount() : amountFor(row.getReason()));
+      var cut = client.consume(row.getBilledId(), id, role, amountOf(row));
       cuts.finish(id, State.CUT.name(), 1, now, null);
       meters
           .counter("sos.billing.consume", "replayed", String.valueOf(cut.alreadyProcessed()))
@@ -337,9 +378,12 @@ public class BillingTokenCutter {
     return d.compareTo(MAX_BACKOFF) > 0 ? MAX_BACKOFF : d;
   }
 
-  // Only for a row an old pod wrote without an amount.
-  private int amountFor(Reason reason) {
-    return switch (reason) {
+  // The configured amount is only for a row an old pod wrote without one.
+  private int amountOf(BillingTokenCut row) {
+    if (row.getAmount() != null) {
+      return row.getAmount();
+    }
+    return switch (row.getReason()) {
       case COMPLETED -> amounts.getCompleted();
       case CANCELLED -> amounts.getCancelled();
       case RELEASED -> amounts.getReleased();
@@ -348,6 +392,14 @@ public class BillingTokenCutter {
 
   static String requestId(UUID sosId, Side side) {
     return sosId + (side == Side.CUSTOMER ? ":customer" : ":mechanic");
+  }
+
+  private static String cancelId(UUID sosId) {
+    return sosId + ":customer:cancel";
+  }
+
+  private static String releaseId(UUID sosId, UUID mechanicId) {
+    return sosId + ":mr:" + mechanicId;
   }
 
   private void count(String result) {

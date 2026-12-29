@@ -27,6 +27,8 @@ public interface SosMapper {
   @Mapping(target = "pendingCompletionApproveBy", ignore = true)
   @Mapping(target = "offeredMechanicCount", ignore = true)
   @Mapping(target = "bidCount", ignore = true)
+  @Mapping(target = "tokensCharged", ignore = true)
+  @Mapping(target = "tokenCost", ignore = true)
   @Mapping(target = "travelledMeters", source = "travelledM")
   @Mapping(target = "durationSeconds", expression = "java(durationSeconds(sosRequest))")
   SosRequestResponse toResponse(SosRequest sosRequest);
