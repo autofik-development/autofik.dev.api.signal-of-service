@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -81,7 +82,8 @@ public class SosSummaryServiceImpl implements SosSummaryService {
   }
 
   @Override
-  public MechanicSosSummaryResponse getMechanicSummary(UUID mechanicId, int recentLimit) {
+  public MechanicSosSummaryResponse getMechanicSummary(
+      UUID mechanicId, SosStatus status, int page, int size) {
     Optional<Mechanic> mechanicOpt = mechanicRepository.findById(mechanicId);
 
     LocalDate today = LocalDate.now(clock);
@@ -94,6 +96,7 @@ public class SosSummaryServiceImpl implements SosSummaryService {
     UUID activeSosId = null;
     SosStatus activeSosStatus = null;
     List<RecentJobItem> recentJobs = List.of();
+    long totalJobs = 0;
 
     if (mechanicOpt.isPresent()) {
       jobStats =
@@ -109,12 +112,10 @@ public class SosSummaryServiceImpl implements SosSummaryService {
         activeSosStatus = active.getStatus();
       }
 
-      recentJobs =
-          bidSosRepository
-              .findRecentCompletedJobs(mechanicId, PageRequest.of(0, recentLimit))
-              .stream()
-              .map(SosSummaryServiceImpl::toRecentJobItem)
-              .toList();
+      Page<BidSos> jobs =
+          bidSosRepository.findJobsByMechanic(mechanicId, status, PageRequest.of(page, size));
+      recentJobs = jobs.stream().map(SosSummaryServiceImpl::toRecentJobItem).toList();
+      totalJobs = jobs.getTotalElements();
     }
 
     OfferStats offerStats = sosOfferRepository.aggregateOfferStats(mechanicId, now);
@@ -145,7 +146,8 @@ public class SosSummaryServiceImpl implements SosSummaryService {
         respondedOffers,
         activeSosId,
         activeSosStatus,
-        recentJobs);
+        recentJobs,
+        totalJobs);
   }
 
   @Override
@@ -180,7 +182,9 @@ public class SosSummaryServiceImpl implements SosSummaryService {
   private static RecentJobItem toRecentJobItem(BidSos bid) {
     SosRequest sos = bid.getSosRequest();
     LocalDateTime completedAt =
-        sos.getJobCompletedAt() != null ? sos.getJobCompletedAt() : sos.getUpdatedAt();
+        sos.getStatus() != SosStatus.COMPLETED
+            ? null
+            : sos.getJobCompletedAt() != null ? sos.getJobCompletedAt() : sos.getUpdatedAt();
     return new RecentJobItem(
         sos.getSosId(),
         bid.getBidId(),

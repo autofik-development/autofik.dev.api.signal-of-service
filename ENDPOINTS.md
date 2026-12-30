@@ -12,7 +12,7 @@ Base path `/api/v1`.
 |---|---|---|---|---|
 | POST | `/sos` | customer | `CreateSosRequest` | 201 |
 | GET | `/sos/summary/customer` | customer | `?recentLimit=` (1–20, default 5) | 200 `CustomerSosSummaryResponse` |
-| GET | `/sos/summary/mechanic` | mechanic | `?recentLimit=` (1–20, default 5) | 200 `MechanicSosSummaryResponse` |
+| GET | `/sos/summary/mechanic` | mechanic | `?status=&page=&recentLimit=` (`status` optional SOS state; `page` ≥ 0, default 0; `recentLimit` = page size, 1–20, default 5) | 200 `MechanicSosSummaryResponse` — `recentJobs` is that page of the mechanic's jobs (all statuses unless filtered), `totalJobs` counts all matches |
 | GET | `/sos` | any | `?status=&page=&size=&sort=` (`size` max 100; an unknown `sort` property is a 400) | 200 page |
 | GET | `/sos/{sosId}` | any (owner, bidder, eligible mechanic) | | 200. Owner while PENDING also gets `offeredMechanicCount` and `bidCount`. While a completion or arrival request waits, the owner gets `pendingCompletionHistoryId` and `pendingCompletionApproveBy`, the assigned mechanic gets `pendingCompletionApproveBy` only. `travelledMeters`: metres the mechanic has driven since accepting (approximate, summed from the mechanic's saved location pings while ON_THE_WAY, with or without `sosId` on the ping) |
 | GET | `/sos/{sosId}/history` | any (owner, assigned mechanic) | | 200 |

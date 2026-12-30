@@ -21,7 +21,8 @@ public record MechanicSosSummaryResponse(
     long respondedOffers,
     UUID activeSosId,
     SosStatus activeSosStatus,
-    List<RecentJobItem> recentJobs) {
+    List<RecentJobItem> recentJobs,
+    long totalJobs) {
 
   public record RecentJobItem(
       UUID sosId,

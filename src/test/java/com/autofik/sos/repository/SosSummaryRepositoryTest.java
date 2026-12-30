@@ -132,7 +132,9 @@ class SosSummaryRepositoryTest extends RepositoryTestBase {
     assertThat(offerStats.respondedOffers()).isEqualTo(1L);
 
     List<BidSos> recent =
-        bidSosRepository.findRecentCompletedJobs(mech.getMechanicId(), PageRequest.of(0, 5));
+        bidSosRepository
+            .findJobsByMechanic(mech.getMechanicId(), SosStatus.COMPLETED, PageRequest.of(0, 5))
+            .getContent();
     assertThat(recent).hasSize(2);
     assertThat(recent.get(0).getSosRequest().getSosId()).isEqualTo(todaySos.getSosId());
 

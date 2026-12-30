@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.autofik.sos.config.SecurityConfig;
 import com.autofik.sos.config.WebConfig;
+import com.autofik.sos.domain.enums.SosStatus;
 import com.autofik.sos.dto.response.CustomerSosSummaryResponse;
 import com.autofik.sos.dto.response.MechanicSosSummaryResponse;
 import com.autofik.sos.exception.GlobalExceptionHandler;
@@ -69,8 +70,9 @@ class SosSummaryControllerWebTest {
             19L,
             null,
             null,
-            List.of());
-    when(sosSummaryService.getMechanicSummary(mechanicId, 5)).thenReturn(body);
+            List.of(),
+            0L);
+    when(sosSummaryService.getMechanicSummary(mechanicId, null, 0, 5)).thenReturn(body);
 
     String mechHeader = "{\"mechanic\":{\"uuid\":\"" + mechanicId + "\",\"role\":\"MECHANIC\"}}";
 
@@ -86,7 +88,45 @@ class SosSummaryControllerWebTest {
         .andExpect(jsonPath("$.fullName").doesNotExist())
         .andExpect(jsonPath("$.profileImage").doesNotExist());
 
-    verify(sosSummaryService).getMechanicSummary(mechanicId, 5);
+    verify(sosSummaryService).getMechanicSummary(mechanicId, null, 0, 5);
+  }
+
+  @Test
+  void mechanicSummary_passesStatusAndPagingToService() throws Exception {
+    UUID mechanicId = UUID.randomUUID();
+    MechanicSosSummaryResponse body =
+        new MechanicSosSummaryResponse(
+            mechanicId,
+            true,
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            BigDecimal.ZERO,
+            0L,
+            0L,
+            null,
+            0L,
+            0L,
+            null,
+            null,
+            List.of(),
+            42L);
+    when(sosSummaryService.getMechanicSummary(mechanicId, SosStatus.IN_PROGRESS, 2, 10))
+        .thenReturn(body);
+
+    String mechHeader = "{\"mechanic\":{\"uuid\":\"" + mechanicId + "\",\"role\":\"MECHANIC\"}}";
+
+    mockMvc
+        .perform(
+            get("/api/v1/sos/summary/mechanic")
+                .param("status", "IN_PROGRESS")
+                .param("page", "2")
+                .param("recentLimit", "10")
+                .header("mechanic-context", mechHeader))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.totalJobs").value(42));
+
+    verify(sosSummaryService).getMechanicSummary(mechanicId, SosStatus.IN_PROGRESS, 2, 10);
   }
 
   @Test

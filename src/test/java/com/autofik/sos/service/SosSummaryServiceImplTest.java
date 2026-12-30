@@ -31,6 +31,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 
 class SosSummaryServiceImplTest {
@@ -131,10 +133,10 @@ class SosSummaryServiceImplTest {
             .sosRequest(recentSos2)
             .build();
 
-    when(bidSosRepository.findRecentCompletedJobs(mechanicId, PageRequest.of(0, 5)))
-        .thenReturn(List.of(recentBid1, recentBid2));
+    when(bidSosRepository.findJobsByMechanic(mechanicId, null, PageRequest.of(0, 5)))
+        .thenReturn(new PageImpl<>(List.of(recentBid1, recentBid2), PageRequest.of(0, 5), 2));
 
-    MechanicSosSummaryResponse res = service.getMechanicSummary(mechanicId, 5);
+    MechanicSosSummaryResponse res = service.getMechanicSummary(mechanicId, null, 0, 5);
 
     assertThat(res.mechanicId()).isEqualTo(mechanicId);
     assertThat(res.availableStatus()).isTrue();
@@ -150,6 +152,7 @@ class SosSummaryServiceImplTest {
     assertThat(res.activeSosId()).isEqualTo(activeSosId);
     assertThat(res.activeSosStatus()).isEqualTo(SosStatus.ON_THE_WAY);
     assertThat(res.recentJobs()).hasSize(2);
+    assertThat(res.totalJobs()).isEqualTo(2L);
     assertThat(res.recentJobs().get(0).price()).isEqualByComparingTo("8.00");
     assertThat(res.recentJobs().get(0).completedAt()).isEqualTo(completed1);
     assertThat(res.recentJobs().get(1).completedAt()).isEqualTo(updated2);
@@ -171,23 +174,24 @@ class SosSummaryServiceImplTest {
         .thenReturn(new OfferStats(0L, 0L));
     when(bidSosRepository.findActiveJobsWithSos(eq(mechanicId), any(), any()))
         .thenReturn(List.of());
-    when(bidSosRepository.findRecentCompletedJobs(eq(mechanicId), any())).thenReturn(List.of());
+    when(bidSosRepository.findJobsByMechanic(eq(mechanicId), any(), any()))
+        .thenReturn(Page.empty());
 
-    MechanicSosSummaryResponse first = service.getMechanicSummary(mechanicId, 5);
+    MechanicSosSummaryResponse first = service.getMechanicSummary(mechanicId, null, 0, 5);
     assertThat(first.earningsChangePercent()).isNull();
     assertThat(first.yesterdayEarnings()).isEqualByComparingTo("0.00");
     assertThat(first.acceptanceRate()).isNull();
 
     when(bidSosRepository.aggregateCompletedJobs(eq(mechanicId), any(), any(), any()))
         .thenReturn(new MechanicJobStats(null, null, null, 0L, 0L));
-    MechanicSosSummaryResponse bothZero = service.getMechanicSummary(mechanicId, 5);
+    MechanicSosSummaryResponse bothZero = service.getMechanicSummary(mechanicId, null, 0, 5);
     assertThat(bothZero.earningsChangePercent()).isEqualByComparingTo("0.0");
 
     when(bidSosRepository.aggregateCompletedJobs(eq(mechanicId), any(), any(), any()))
         .thenReturn(
             new MechanicJobStats(
                 new BigDecimal("10.00"), new BigDecimal("20.00"), new BigDecimal("30.00"), 1L, 2L));
-    MechanicSosSummaryResponse negative = service.getMechanicSummary(mechanicId, 5);
+    MechanicSosSummaryResponse negative = service.getMechanicSummary(mechanicId, null, 0, 5);
     assertThat(negative.earningsChangePercent()).isEqualByComparingTo("-50.0");
   }
 
@@ -197,7 +201,7 @@ class SosSummaryServiceImplTest {
     when(sosOfferRepository.aggregateOfferStats(eq(mechanicId), any()))
         .thenReturn(new OfferStats(0L, 0L));
 
-    MechanicSosSummaryResponse res = service.getMechanicSummary(mechanicId, 5);
+    MechanicSosSummaryResponse res = service.getMechanicSummary(mechanicId, null, 0, 5);
 
     assertThat(res.mechanicId()).isEqualTo(mechanicId);
     assertThat(res.availableStatus()).isFalse();
@@ -305,7 +309,7 @@ class SosSummaryServiceImplTest {
     when(mechanicRepository.findById(mechanicId)).thenReturn(Optional.empty());
     when(sosOfferRepository.aggregateOfferStats(eq(mechanicId), any())).thenReturn(null);
 
-    MechanicSosSummaryResponse res = service.getMechanicSummary(mechanicId, 5);
+    MechanicSosSummaryResponse res = service.getMechanicSummary(mechanicId, null, 0, 5);
 
     assertThat(res.acceptanceRate()).isNull();
   }

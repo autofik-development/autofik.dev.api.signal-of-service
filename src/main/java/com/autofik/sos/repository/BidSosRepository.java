@@ -212,17 +212,31 @@ public interface BidSosRepository extends JpaRepository<BidSos, UUID> {
       @Param("tomorrowStart") LocalDateTime tomorrowStart,
       @Param("yesterdayStart") LocalDateTime yesterdayStart);
 
-  /** Most recently completed jobs for the mechanic summary (SosRequest fetched in one join). */
+  /**
+   * Jobs (accepted bids) of the mechanic for the summary job list, newest first; optional SOS
+   * status filter, SosRequest fetched in one join.
+   */
   @Query(
-      """
-      SELECT b FROM BidSos b
-      JOIN FETCH b.sosRequest s
-      WHERE b.mechanic.mechanicId = :mechanicId
-        AND b.status = com.autofik.sos.domain.enums.BidStatus.ACCEPTED
-        AND s.status = com.autofik.sos.domain.enums.SosStatus.COMPLETED
-      ORDER BY COALESCE(s.jobCompletedAt, s.updatedAt) DESC
-      """)
-  List<BidSos> findRecentCompletedJobs(@Param("mechanicId") UUID mechanicId, Pageable pageable);
+      value =
+          """
+          SELECT b FROM BidSos b
+          JOIN FETCH b.sosRequest s
+          WHERE b.mechanic.mechanicId = :mechanicId
+            AND b.status = com.autofik.sos.domain.enums.BidStatus.ACCEPTED
+            AND (:status IS NULL OR s.status = :status)
+          ORDER BY COALESCE(s.jobCompletedAt, s.updatedAt) DESC
+          """,
+      countQuery =
+          """
+          SELECT COUNT(b) FROM BidSos b
+          WHERE b.mechanic.mechanicId = :mechanicId
+            AND b.status = com.autofik.sos.domain.enums.BidStatus.ACCEPTED
+            AND (:status IS NULL OR b.sosRequest.status = :status)
+          """)
+  Page<BidSos> findJobsByMechanic(
+      @Param("mechanicId") UUID mechanicId,
+      @Param("status") com.autofik.sos.domain.enums.SosStatus status,
+      Pageable pageable);
 
   /** Active jobs with SosRequest fetched so summary status lookup costs one query. */
   @Query(
