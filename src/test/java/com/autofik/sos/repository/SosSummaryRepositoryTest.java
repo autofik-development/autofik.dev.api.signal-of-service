@@ -102,7 +102,7 @@ class SosSummaryRepositoryTest extends RepositoryTestBase {
             .offeredAt(yesterdayStart)
             .build());
 
-    SosRequest openUnbid = sos(customer, SosStatus.PENDING, "TOW", LAT, LNG);
+    SosRequest openUnbid = sos(user(), SosStatus.PENDING, "TOW", LAT, LNG);
     openUnbid.setBiddingExpiresAt(now.plusMinutes(5));
     em.persistAndFlush(openUnbid);
     em.persistAndFlush(
