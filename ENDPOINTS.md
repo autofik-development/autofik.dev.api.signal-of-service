@@ -14,17 +14,17 @@ Base path `/api/v1`.
 | GET | `/sos/summary/customer` | customer | `?recentLimit=` (1–20, default 5) | 200 `CustomerSosSummaryResponse` |
 | GET | `/sos/summary/mechanic` | mechanic | `?status=&page=&recentLimit=` (`status` optional SOS state; `page` ≥ 0, default 0; `recentLimit` = page size, 1–20, default 5) | 200 `MechanicSosSummaryResponse` — `recentJobs` is that page of the mechanic's jobs (all statuses unless filtered), `totalJobs` counts all matches |
 | GET | `/sos` | any | `?status=&page=&size=&sort=` (`size` max 100; an unknown `sort` property is a 400) | 200 page |
-| GET | `/sos/{sosId}` | any (owner, bidder, eligible mechanic) | | 200. Owner while PENDING also gets `offeredMechanicCount` and `bidCount`. While a completion or arrival request waits, the owner gets `pendingCompletionHistoryId` and `pendingCompletionApproveBy`, the assigned mechanic gets `pendingCompletionApproveBy` only. `travelledMeters`: metres the mechanic has driven since accepting (approximate, summed from the mechanic's saved location pings while ON_THE_WAY, with or without `sosId` on the ping) |
+| GET | `/sos/{sosId}` | any (owner, bidder, eligible mechanic) | | 200. Owner while PENDING also gets `offeredMechanicCount` and `bidCount`. While a completion or arrival request waits, the owner gets `pendingCompletionHistoryId` and `pendingCompletionApproveBy`, the assigned mechanic gets `pendingCompletionApproveBy` only. `travelledMeters`: metres the mechanic has driven since accepting (approximate, summed from the mechanic's saved location pings while ON_THE_WAY, with or without `sosId` on the ping). `tokensCharged`: once `COMPLETED` or `CANCELLED`, the tokens this job charged the caller (owner or assigned mechanic); 0 when Billing refused or skipped the charge, `null` when nothing was owed. `tokenCost` `{onCancel?, onRelease?, onComplete?}`: while the job is active, what each step would charge the caller, to show before they confirm; a step not open to them is absent, and the object is `null` when billing is off |
 | GET | `/sos/{sosId}/history` | any (owner, assigned mechanic) | | 200 |
 | GET | `/sos/{sosId}/nearby-mechanics` | customer (SOS owner only; anyone else 404) | | 200 `MechanicSummaryResponse[]`, positions snapped to ~1 km |
 | PATCH | `/sos/{sosId}/status` | mechanic (assigned) | `?toStatus=ON_THE_WAY\|IN_PROGRESS` | 200 |
 | POST | `/sos/{sosId}/arrival` | mechanic (assigned) | | 201 |
 | PATCH | `/sos/{sosId}/customer-no-show` | mechanic (assigned) | | 200 |
-| PATCH | `/sos/{sosId}/mechanic-release` | mechanic (assigned) | optional `{reason: CUSTOMER_NOT_AT_LOCATION\|ISSUE_DIFFERENT\|NO_PARTS_OR_TOOLS\|UNSAFE_VEHICLE\|CUSTOMER_ASKED\|OTHER, note?: max 200}`; no body is fine | 200. The customer's `MECHANIC_RELEASED` frame carries `reason` and `note` when given |
+| PATCH | `/sos/{sosId}/mechanic-release` | mechanic (assigned) | optional `{reason: CUSTOMER_NOT_AT_LOCATION\|ISSUE_DIFFERENT\|NO_PARTS_OR_TOOLS\|UNSAFE_VEHICLE\|CUSTOMER_ASKED\|OTHER, note?: max 200}`; no body is fine | 200. The customer's `MECHANIC_RELEASED` frame carries `reason` and `note` when given. `tokensCharged` = tokens charged to this mechanic |
 | PATCH | `/sos/{sosId}/still-coming` | mechanic (assigned) | | 200 |
 | POST | `/sos/{sosId}/completion` | mechanic (assigned) | `{mechanicId, toStatus: "COMPLETED"}` | 201 |
-| PATCH | `/sos/completion` | customer | `{userId, historyId, approvedStatus: ACCEPTED\|REJECTED}` | 200 |
-| PATCH | `/sos/{sosId}/cancel` | customer (owner) | | 200; 409 from `IN_PROGRESS` on |
+| PATCH | `/sos/completion` | customer | `{userId, historyId, approvedStatus: ACCEPTED\|REJECTED}` | 200. `tokensCharged` = tokens charged to the customer when this completes the job |
+| PATCH | `/sos/{sosId}/cancel` | customer (owner) | | 200, `tokensCharged` = tokens charged to the customer; 409 from `IN_PROGRESS` on |
 
 ### Media
 | Method | Path | Who | Params / body | Success |

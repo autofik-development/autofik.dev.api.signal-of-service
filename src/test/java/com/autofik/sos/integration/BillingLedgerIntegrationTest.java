@@ -210,6 +210,13 @@ class BillingLedgerIntegrationTest extends FlowTestSupport {
     assertThat(rowOf(sosId + ":mechanic").getBilledId()).isEqualTo(m.getMechanicId());
     assertThat(consumesFor(sosId + ":customer")).hasSize(1);
     assertThat(sosStatus(d, sosId)).isEqualTo("COMPLETED");
+    int amount = rowOf(sosId + ":mechanic").getAmount();
+    HttpResponse<String> receipt =
+        send(
+            req("/api/v1/sos/" + sosId)
+                .header("mechanic-context", mechanicContext(m.getMechanicId()))
+                .GET());
+    assertThat(parse(receipt.body()).get("tokensCharged").asInt()).isEqualTo(amount);
   }
 
   @Test
@@ -330,8 +337,21 @@ class BillingLedgerIntegrationTest extends FlowTestSupport {
     assertThat(proposed.statusCode()).as(proposed.body()).isEqualTo(201);
     UUID historyId = UUID.fromString(parse(proposed.body()).get("id").asString());
 
+    HttpResponse<String> before =
+        send(
+            req("/api/v1/sos/" + sosId)
+                .header("mechanic-context", mechanicContext(m.getMechanicId()))
+                .GET());
+    assertThat(parse(before.body()).get("tokenCost").get("onComplete").asInt()).isPositive();
+    assertThat(parse(before.body()).get("tokenCost").has("onRelease"))
+        .as("too late to release")
+        .isFalse();
+
     HttpResponse<String> approved = answerRequest(d, historyId, "ACCEPTED");
     assertThat(approved.statusCode()).as(approved.body()).isEqualTo(200);
+    assertThat(parse(approved.body()).get("tokensCharged").asInt())
+        .as("the row written in the same transaction is in the answer")
+        .isPositive();
   }
 
   private HttpResponse<String> updateStatus(Mechanic m, UUID sosId, String to) throws Exception {

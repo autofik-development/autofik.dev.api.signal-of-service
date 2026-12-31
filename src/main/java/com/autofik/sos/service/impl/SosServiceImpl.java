@@ -726,20 +726,33 @@ public class SosServiceImpl implements SosService {
     if (!isVisibleTo(sos, callerId)) {
       throw new EntityNotFoundException("SOS request not found: " + sosId);
     }
-    SosRequestResponse response = toResponseWithMechanic(sos);
+    SosRequestResponse ticket = toResponseWithMechanic(sos);
     boolean owner = sos.getUser().getUserId().equals(callerId);
     // The customer's contact details and the assigned mechanic's are for the two people on the
     // job. A mechanic still deciding whether to bid sees the job, not the people.
-    boolean assigned =
-        response.mechanic() != null && response.mechanic().mechanicId().equals(callerId);
+    boolean assigned = ticket.mechanic() != null && ticket.mechanic().mechanicId().equals(callerId);
     if (!owner && !assigned) {
-      return response.withoutParties();
+      return ticket.withoutParties();
     }
+    // Shown before the caller confirms a cancel, a release or a completion.
+    SosStatus status = sos.getStatus();
+    SosRequestResponse response =
+        ACTIVE_STATUSES.contains(status)
+            ? ticket.withTokenCost(
+                billingTokenCutter.tokenCost(
+                    owner && VALID_TRANSITIONS.get(status).contains(SosStatus.CANCELLED),
+                    assigned && (status == SosStatus.ACCEPTED || status == SosStatus.ON_THE_WAY)))
+            : ticket;
     // The search screen shows "7 mechanics in range, 3 responded" while the ticket is still open.
     if (owner && sos.getStatus() == SosStatus.PENDING) {
       return response.withSearchCounts(
           (int) sosOfferRepository.countBySosId(sosId),
           (int) sosOfferRepository.countBySosIdAndBidAtIsNotNull(sosId));
+    }
+    // The receipt: a mechanic hears of a completion from a frame, as does a customer who was
+    // auto-approved, so both read their own charge here.
+    if (sos.getStatus() == SosStatus.COMPLETED || sos.getStatus() == SosStatus.CANCELLED) {
+      return response.withTokensCharged(billingTokenCutter.tokensCharged(sosId, callerId));
     }
     // The owner needs the historyId of a waiting request to answer it: completion while the job is
     // IN_PROGRESS, arrival while the mechanic is still ON_THE_WAY (the field keeps its old name).
@@ -1292,7 +1305,11 @@ public class SosServiceImpl implements SosService {
 
     SosRequest sos = history.getSosRequest();
     decideCompletion(history, request.approvedStatus(), user);
-    return toResponseWithMechanic(sos);
+    SosRequestResponse response = toResponseWithMechanic(sos);
+    return sos.getStatus() == SosStatus.COMPLETED
+        ? response.withTokensCharged(
+            billingTokenCutter.tokensCharged(sos.getSosId(), request.userId()))
+        : response;
   }
 
   private void publishStatusNotifications(SosStatus toStatus, SosRequest sos, UUID mechanicId) {
@@ -1416,7 +1433,8 @@ public class SosServiceImpl implements SosService {
             "Your SOS request has been cancelled"));
     notifyMechanicsOfCancellation(sos, fromStatus, assignedMechanicId, pendingBidders);
 
-    return toResponseWithMechanic(sos);
+    return toResponseWithMechanic(sos)
+        .withTokensCharged(billingTokenCutter.tokensCharged(sosId, userId));
   }
 
   /**
@@ -1663,7 +1681,9 @@ public class SosServiceImpl implements SosService {
         null,
         null,
         null,
-        base.travelledMeters());
+        base.travelledMeters(),
+        null,
+        null);
   }
 
   // One query for the whole page instead of one per row.
@@ -2165,12 +2185,17 @@ public class SosServiceImpl implements SosService {
                   ? "Your mechanic stopped moving and did not answer. We are finding you another one."
                   : "Your mechanic can no longer take this job. We are finding you another one."));
       if (noShow) {
+        // Released, they can no longer read the ticket: this frame is where they learn the charge.
+        Map<String, Object> releasedFrame = new LinkedHashMap<>();
+        releasedFrame.put("type", "JOB_RELEASED");
+        releasedFrame.put("sosId", sosId);
+        releasedFrame.put("reason", "NO_SHOW");
+        Integer tokensCharged = released.response().tokensCharged();
+        if (tokensCharged != null) releasedFrame.put("tokensCharged", tokensCharged);
         AfterCommit.run(
             () ->
                 messagingTemplate.convertAndSendToUser(
-                    mechanicId.toString(),
-                    "/queue/sos-updates",
-                    Map.of("type", "JOB_RELEASED", "sosId", sosId, "reason", "NO_SHOW")));
+                    mechanicId.toString(), "/queue/sos-updates", releasedFrame));
         sosEventProducer.publishNotification(
             new SosNotificationEvent(
                 "JOB_RELEASED",
@@ -2259,7 +2284,11 @@ public class SosServiceImpl implements SosService {
             .releaseNote(note)
             .build());
 
-    return new Released(sos, fromStatus, toResponseWithMechanic(sos), reason, note);
+    SosRequestResponse response =
+        toResponseWithMechanic(sos)
+            .withTokensCharged(
+                billingTokenCutter.tokensCharged(sosId, bid.getMechanic().getMechanicId()));
+    return new Released(sos, fromStatus, response, reason, note);
   }
 
   private record NoShowStep(boolean nudge, Released released) {}

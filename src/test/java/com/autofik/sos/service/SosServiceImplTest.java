@@ -25,6 +25,7 @@ import com.autofik.sos.dto.response.MechanicSummaryResponse;
 import com.autofik.sos.dto.response.SosRequestResponse;
 import com.autofik.sos.dto.response.SosStatusHistoryEntry;
 import com.autofik.sos.dto.response.SosStatusHistoryResponse;
+import com.autofik.sos.dto.response.TokenCost;
 import com.autofik.sos.dto.response.UserResponse;
 import com.autofik.sos.exception.ConflictException;
 import com.autofik.sos.exception.TooManyRequestsException;
@@ -194,6 +195,8 @@ class SosServiceImplTest {
             null,
             null,
             0,
+            null,
+            null,
             null,
             null,
             null,
@@ -1680,7 +1683,87 @@ class SosServiceImplTest {
         null,
         null,
         null,
+        null,
+        null,
         null);
+  }
+
+  // ── tokensCharged ────────────────────────────────────────────────────────
+
+  @Test
+  void getById_finishedJob_showsTheCallerTheirOwnCharge() {
+    SosRequest sos = inProgressSosOwnedByUser();
+    BidSos bid = BidSos.builder().mechanic(mechanic).status(BidStatus.ACCEPTED).build();
+    MechanicResponse assigned = mock(MechanicResponse.class);
+    when(assigned.mechanicId()).thenReturn(mechanicId);
+    when(sosRequestRepository.findById(sosId)).thenReturn(Optional.of(sos));
+    when(sosMapper.toResponse(sos)).thenReturn(sosResponse);
+    when(bidSosRepository.existsBySosRequestSosIdAndMechanicMechanicIdAndStatusIn(
+            sosId, mechanicId, LIVE_BIDS))
+        .thenReturn(true);
+    when(bidSosRepository.findFirstBySosRequestSosIdAndStatus(sosId, BidStatus.ACCEPTED))
+        .thenReturn(Optional.of(bid));
+    when(mechanicMapper.toResponse(mechanic)).thenReturn(assigned);
+    when(billingTokenCutter.tokensCharged(sosId, userId)).thenReturn(20);
+    when(billingTokenCutter.tokensCharged(sosId, mechanicId)).thenReturn(15);
+
+    assertThat(sosService.getById(sosId, userId).tokensCharged()).as("still running").isNull();
+
+    sos.setStatus(SosStatus.COMPLETED);
+    assertThat(sosService.getById(sosId, userId).tokensCharged()).isEqualTo(20);
+    assertThat(sosService.getById(sosId, mechanicId).tokensCharged()).isEqualTo(15);
+  }
+
+  // ── tokenCost ────────────────────────────────────────────────────────────
+
+  @Test
+  void getById_owner_seesTheCancelCostOnlyWhileTheyCanCancel() {
+    TokenCost cancellable = new TokenCost(20, null, 20);
+    TokenCost started = new TokenCost(null, null, 20);
+    when(sosRequestRepository.findById(sosId)).thenReturn(Optional.of(pendingSos));
+    when(sosMapper.toResponse(pendingSos)).thenReturn(sosResponse);
+    when(billingTokenCutter.tokenCost(true, false)).thenReturn(cancellable);
+    when(billingTokenCutter.tokenCost(false, false)).thenReturn(started);
+
+    for (SosStatus status :
+        List.of(SosStatus.PENDING, SosStatus.ACCEPTED, SosStatus.ON_THE_WAY, SosStatus.ARRIVED)) {
+      pendingSos.setStatus(status);
+      assertThat(sosService.getById(sosId, userId).tokenCost())
+          .as(status.name())
+          .isEqualTo(cancellable);
+    }
+    pendingSos.setStatus(SosStatus.IN_PROGRESS);
+    assertThat(sosService.getById(sosId, userId).tokenCost()).isEqualTo(started);
+    pendingSos.setStatus(SosStatus.CANCELLED);
+    assertThat(sosService.getById(sosId, userId).tokenCost()).as("nothing left to do").isNull();
+  }
+
+  @Test
+  void getById_assignedMechanic_seesTheReleaseCostOnlyBeforeArrival() {
+    TokenCost releasable = new TokenCost(null, 20, 20);
+    TokenCost arrived = new TokenCost(null, null, 20);
+    BidSos bid = BidSos.builder().mechanic(mechanic).status(BidStatus.ACCEPTED).build();
+    MechanicResponse assigned = mock(MechanicResponse.class);
+    when(assigned.mechanicId()).thenReturn(mechanicId);
+    when(sosRequestRepository.findById(sosId)).thenReturn(Optional.of(pendingSos));
+    when(sosMapper.toResponse(pendingSos)).thenReturn(sosResponse);
+    when(bidSosRepository.existsBySosRequestSosIdAndMechanicMechanicIdAndStatusIn(
+            sosId, mechanicId, LIVE_BIDS))
+        .thenReturn(true);
+    when(bidSosRepository.findFirstBySosRequestSosIdAndStatus(sosId, BidStatus.ACCEPTED))
+        .thenReturn(Optional.of(bid));
+    when(mechanicMapper.toResponse(mechanic)).thenReturn(assigned);
+    when(billingTokenCutter.tokenCost(false, true)).thenReturn(releasable);
+    when(billingTokenCutter.tokenCost(false, false)).thenReturn(arrived);
+
+    for (SosStatus status : List.of(SosStatus.ACCEPTED, SosStatus.ON_THE_WAY)) {
+      pendingSos.setStatus(status);
+      assertThat(sosService.getById(sosId, mechanicId).tokenCost())
+          .as(status.name())
+          .isEqualTo(releasable);
+    }
+    pendingSos.setStatus(SosStatus.ARRIVED);
+    assertThat(sosService.getById(sosId, mechanicId).tokenCost()).isEqualTo(arrived);
   }
 
   // ── isOwner ──────────────────────────────────────────────────────────────
@@ -2094,9 +2177,11 @@ class SosServiceImplTest {
     when(sosRequestRepository.findById(sosId)).thenReturn(Optional.of(pendingSos));
     when(sosRequestRepository.save(pendingSos)).thenReturn(pendingSos);
     when(sosMapper.toResponse(pendingSos)).thenReturn(sosResponse);
+    when(billingTokenCutter.tokensCharged(sosId, userId)).thenReturn(20);
 
-    sosService.cancel(sosId, userId);
+    SosRequestResponse response = sosService.cancel(sosId, userId);
 
+    assertThat(response.tokensCharged()).isEqualTo(20);
     assertThat(pendingSos.getStatus()).isEqualTo(SosStatus.CANCELLED);
     verify(sosRequestRepository).save(pendingSos);
 
@@ -2548,14 +2633,16 @@ class SosServiceImplTest {
 
   @Test
   void release_fromAcceptedOrOnTheWay_reopensBiddingAndRecordsIt() {
+    when(billingTokenCutter.tokensCharged(sosId, mechanicId)).thenReturn(20);
     for (SosStatus from : List.of(SosStatus.ACCEPTED, SosStatus.ON_THE_WAY)) {
       reset(sosRequestRepository, bidSosRepository, sosStatusHistoryRepository, taskScheduler);
       SosRequest sos = releasableSos(from);
       BidSos bid = acceptedBidOfAssignedMechanic(sos);
       sos.setRebroadcastCount(2);
 
-      sosService.releaseByMechanic(sosId, mechanicId);
+      SosRequestResponse response = sosService.releaseByMechanic(sosId, mechanicId);
 
+      assertThat(response.tokensCharged()).isEqualTo(20);
       assertThat(sos.getStatus()).isEqualTo(SosStatus.PENDING);
       assertThat(sos.getBiddingExpiresAt()).isAfter(LocalDateTime.now());
       assertThat(sos.getRebroadcastCount())
@@ -3062,6 +3149,7 @@ class SosServiceImplTest {
     when(mechanicRepository.filterByRadiusAndBroadcast(
             any(), anyDouble(), anyDouble(), anyDouble()))
         .thenReturn(ids(mechanic, other));
+    when(billingTokenCutter.tokensCharged(sosId, mechanicId)).thenReturn(20);
 
     sosService.checkNoShowJobs();
 
@@ -3079,7 +3167,16 @@ class SosServiceImplTest {
         .convertAndSendToUser(
             eq(mechanicId.toString()),
             eq("/queue/sos-updates"),
-            eq(Map.of("type", "JOB_RELEASED", "sosId", sosId, "reason", "NO_SHOW")));
+            eq(
+                Map.of(
+                    "type",
+                    "JOB_RELEASED",
+                    "sosId",
+                    sosId,
+                    "reason",
+                    "NO_SHOW",
+                    "tokensCharged",
+                    20)));
     verify(messagingTemplate)
         .convertAndSendToUser(
             eq(other.getMechanicId().toString()), eq("/queue/sos-new-request"), any());
